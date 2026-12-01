@@ -4,7 +4,7 @@
 }
 
 .canvas {
-  --home-whale-code-ink: var(--dsw-alias-label-primary);
+  --home-whale-code-ink: var(--dsw-static-deepseek-300);
   /* The host isolates stacking at the Conversation root, so -1 lands above its background and below its content. */
   position: absolute;
   inset: 0;
@@ -13,8 +13,7 @@
   height: 100%;
   display: block;
   pointer-events: none;
-  opacity: 0.18;
-  color: var(--dsw-alias-label-secondary);
-  filter: grayscale(1);
+  opacity: 0.28;
+  color: var(--dsw-static-deepseek-450);
   font-family: var(--ds-font-family-code);
 }

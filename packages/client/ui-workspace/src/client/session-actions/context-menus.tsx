@@ -88,4 +88,14 @@ export function registerSessionMenus(ctx: Context, actions: Actions): void {
       run: () => { (restoring ? actions.unarchiveSession : actions.archiveSession)(target.sessionId) },
     }]
   })
+  register('delete', 650, ['workspace/archiveSession'], (target) => {
+    if (archived(target) || !allowed(target, 'workspace/archiveSession')) return []
+    return [{
+      id: 'delete',
+      label: t('menu.deleteSession'),
+      icon: { key: 'workspace.delete' },
+      danger: true,
+      run: () => { actions.archiveSession(target.sessionId) },
+    }]
+  })
 }

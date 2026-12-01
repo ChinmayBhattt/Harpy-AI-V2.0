@@ -138,6 +138,17 @@
     # document.
     - id: llm-pi-ai
       name: '@deepseek-ai/dsh-llm-pi-ai'
+      config:
+        providers:
+          openai:
+            displayName: OpenAI
+          anthropic:
+            displayName: Claude (Anthropic)
+            apiKeyEnv: ANTHROPIC_API_KEY
+          google:
+            displayName: Gemini (Google)
+          groq:
+            displayName: Groq
 
     - id: session-persistence-jsonl
       name: '@deepseek-ai/dsh-session-persistence-jsonl'

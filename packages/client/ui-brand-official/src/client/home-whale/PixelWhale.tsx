@@ -4,7 +4,7 @@ import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots/clien
 import type { HeroFrameOwnerProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 // Type-only: the `useTheme` standard prop merge.
 import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
-import atlasUrl from '../assets/breach-atlas.webp'
+import atlasUrl from '../assets/harpy-atlas.webp'
 import { WHALE_ARTWORK } from './artwork.ts'
 import { attachPixelWhale, type PixelWhaleHandle } from './renderer.ts'
 import css from './PixelWhale.module.css'

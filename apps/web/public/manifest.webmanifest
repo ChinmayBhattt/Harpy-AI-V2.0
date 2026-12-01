@@ -1,6 +1,6 @@
 {
-  "name": "DeepSeek Harness",
-  "short_name": "DSH",
+  "name": "Harpy AI",
+  "short_name": "Harpy AI",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

@@ -16,14 +16,14 @@ export interface WhaleArtwork {
 
 /** The official artwork; these values are part of the design, not deployment settings. */
 export const WHALE_ARTWORK: WhaleArtwork = {
-  activeOpacity: 0.65,
+  activeOpacity: 0.75,
   fontSize: 7,
   phrases: [
-    '// Everything is a plugin', 'ctx.plugin(Agent)', 'await agent.run()',
+    '// Harpy AI — Autonomous Agent', 'Harpy.takeFlight()', 'await agent.run()',
     'ctx.on("turn/end", next)', 'const tools = ctx.tools', 'await session.append(event)',
     'return next()', 'ctx.effect(() => dispose)', 'const { skills } = ctx',
-    'yield tool.result', 'type Context = Harness', 'MCP.connect()',
-    'useSession()', 'const workspace = cwd', 'await runtime.start()', '// Creator Mode',
+    'yield tool.result', 'type Context = Harpy', 'MCP.connect()',
+    'useSession()', 'const workspace = cwd', 'await runtime.start()', '// Swift Winged Agent',
   ],
   frameRate: 24,
   rippleDurationMs: 5700,

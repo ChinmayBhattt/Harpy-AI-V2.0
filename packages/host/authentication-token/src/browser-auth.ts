@@ -409,6 +409,43 @@ export class BrowserAuth {
   }
 
   /**
+   * Mint Set-Cookie header values for an externally verified browser session (e.g. Supabase Auth).
+   * @param req - incoming request headers carrying Host.
+   * @param secure - whether the receiving listener serves TLS.
+   * @returns Set-Cookie header values, or undefined if authority cannot be determined.
+   */
+  mintBrowserCookieHeader(req: ConnectionIndexRequest, secure = false): string[] | undefined {
+    const authority = requestAudience(req.headers, secure)
+    if (authority === undefined) return undefined
+    const issuedAt = Date.now()
+    const expiresAt = issuedAt + this.maxAgeMilliseconds
+    const value = encodeCookie({
+      version: COOKIE_PAYLOAD_VERSION,
+      authority,
+      issuedAt,
+      expiresAt,
+    }, this.secret)
+    const name = cookieName(authority)
+    const minted = sessionCookie(name, value, expiresAt, Math.floor(this.maxAgeMilliseconds / 1000), secure)
+    const superseded = supersededCookieNames(header(req.headers, 'cookie'), name)
+      .map(other => sessionCookie(other, '', 0, 0, secure))
+    return [minted, ...superseded]
+  }
+
+  /**
+   * Build Set-Cookie header values that clear the browser session cookie.
+   * @param req - incoming request headers carrying Host.
+   * @param secure - whether the receiving listener serves TLS.
+   * @returns Set-Cookie header values to expire the session cookie.
+   */
+  clearBrowserCookieHeader(req: ConnectionIndexRequest, secure = false): string[] | undefined {
+    const authority = requestAudience(req.headers, secure)
+    if (authority === undefined) return undefined
+    const name = cookieName(authority)
+    return [sessionCookie(name, '', 0, 0, secure)]
+  }
+
+  /**
    * Verify the authority-bound browser cookie on a Host request.
    * @param request - request headers carrying Host and Cookie.
    * @param secure - whether the receiving listener uses TLS, including its default port.
