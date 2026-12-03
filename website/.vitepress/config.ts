@@ -352,6 +352,9 @@ export default withMermaid({
       alias: { 'vitepress-plugin-mermaid/Mermaid.vue': websiteRequire.resolve('vitepress-plugin-mermaid/Mermaid.vue') },
       dedupe: ['vue'],
     },
+    optimizeDeps: {
+      include: ['mermaid > fastdom'],
+    },
     plugins: [
       {
         name: 'deepseek-harness-doc-projector',
