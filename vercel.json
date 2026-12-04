@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "pnpm run build:artifacts",
+  "buildCommand": "pnpm run build:artifacts && pnpm --filter @deepseek-ai/dsh-web-frontend run build:preview && find apps/web/dist -name '*.map' -delete && cp apps/web/dist/preview.html apps/web/dist/index.html",
   "outputDirectory": "apps/web/dist",
   "rewrites": [
     {
