@@ -13,6 +13,7 @@
 // Straight to the assembly, not through the package barrel: the barrel also
 // publishes the pack-time transform, whose acorn dependency would then be bundled
 // into this worker — which never parses JavaScript.
+import './polyfill/dispose.ts'
 import { createWorkerHost } from './worker-host.ts'
 import './node/builtin_modules/implemented/buffer.ts'
 import { alsCausality, runAtAsyncContextRoot } from './node/builtin_modules/implemented/async_hooks.ts'
