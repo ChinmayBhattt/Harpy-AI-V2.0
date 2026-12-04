@@ -5,7 +5,7 @@
       "root": "apps/web",
       "framework": "vite",
       "buildCommand": "cd ../.. && pnpm run build:artifacts",
-      "outputDirectory": "dist"
+      "outputDirectory": "apps/web/dist"
     },
     "website": {
       "root": "website",
