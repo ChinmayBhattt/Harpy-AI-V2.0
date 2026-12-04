@@ -582,6 +582,7 @@
     { "path": "./packages/ptc-runtime/ptc-runtime" },
     { "path": "./packages/ptc-runtime/ptc-runtime-node" },
     { "path": "./packages/llm/llm-deepseek" },
+    { "path": "./packages/llm/llm-cloudflare" },
     { "path": "./packages/llm/llm-deepseek-api-key" },
     { "path": "./packages/llm/llm-deepseek-account" },
     { "path": "./packages/llm/llm-pi-ai" },

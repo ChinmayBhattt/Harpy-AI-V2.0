@@ -101,9 +101,13 @@ export function joinProviderDirectory(
       active: true,
     })
   }
-  return rows.toSorted((left, right) =>
-    (left.provider === 'deepseek-account' ? 0 : left.provider === 'deepseek-official' ? 1 : 2)
-      - (right.provider === 'deepseek-account' ? 0 : right.provider === 'deepseek-official' ? 1 : 2))
+  const rank = (provider: string) => (
+    provider === 'cloudflare' ? 0
+      : provider === 'deepseek-account' ? 1
+        : provider === 'deepseek-official' ? 2
+          : 3
+  )
+  return rows.toSorted((left, right) => rank(left.provider) - rank(right.provider))
 }
 
 /** One provider row the page renders. */
