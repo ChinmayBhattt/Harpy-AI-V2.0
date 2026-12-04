@@ -301,7 +301,6 @@ export function AccountMenu({
         ...(signedIn ? [{ id: 'profile', label: 'Profile', icon: <IconUserOutlineRegular size={14} /> }] : []),
         { id: 'settings', label: t('settings'), icon: <IconSettingsOutlineRegular size={14} />,
           ...(settingsShortcut === undefined ? {} : { shortcut: settingsShortcut }) },
-        { id: 'contact', label: t('contactUs'), icon: <IconPaperPlaneOutlineRegular size={14} /> },
         ...(signedIn ? [{ id: 'signout', label: t('signOut'), icon: <LogoutIcon />, disabled: busy }]
           : [{ id: 'signin', label: t('signIn'), icon: <IconUserOutlineRegular size={14} /> }]),
       ]}
@@ -309,7 +308,6 @@ export function AccountMenu({
       onSelect={(id) => {
         if (id === 'profile') { setOpen(false); setProfileOpen(true) }
         else if (id === 'settings') { setOpen(false); trigger.current?.focus(); openSettings() }
-        else if (id === 'contact') { setOpen(false); contactUs() }
         else if (id === 'signin') handleSignIn()
         else handleSignOut()
       }} />
