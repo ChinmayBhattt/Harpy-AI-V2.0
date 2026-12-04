@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import {
-  Menu, IconEllipsisOutlineMedium, IconPaperPlaneOutlineRegular, IconSettingsOutlineRegular, IconUserOutlineRegular,
+  Menu, IconEllipsisOutlineMedium, IconSettingsOutlineRegular, IconUserOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AccountSectionInjected } from './AccountSection.tsx'
@@ -175,7 +175,7 @@ function TokenActivityHeatmap({ days }: { days: Record<string, number> }) {
  * @returns account menu launcher.
  */
 export function AccountMenu({
-  wide, settingsShortcut, openSettings, contactUs, t,
+  wide, settingsShortcut, openSettings, t,
 }: AccountMenuProps) {
   const [profile, setProfile] = useState<UserProfileState>({ authenticated: false })
   const [imgError, setImgError] = useState(false)
