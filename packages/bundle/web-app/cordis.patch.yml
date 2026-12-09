@@ -147,6 +147,10 @@
     - id: schedule
       name: '@deepseek-ai/dsh-schedule'
 
+    # AI-Powered Version Control System (GitHub OAuth, repos, Git ops, PRs, AI assistant).
+    - id: vcs
+      name: '@deepseek-ai/dsh-vcs'
+
     # Configuration-surface reads and writes over Typert Remote. Each method
     # reports an actionable error when its settings-domain provider is absent.
     - id: ui-settings-account
@@ -493,6 +497,10 @@
     # service mounted above.
     - id: ui-schedule
       name: '@deepseek-ai/dsh-client-ui-schedule'
+
+    # Version Control workspace directly below Automation tasks in the sidebar.
+    - id: ui-version-control
+      name: '@deepseek-ai/dsh-client-ui-version-control'
 
     # Session panel: the header toggle and the floating panel over the main
     # Conversation body, with the Environment section other plugins extend.
