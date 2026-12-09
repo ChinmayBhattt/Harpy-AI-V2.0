@@ -154,12 +154,13 @@ export async function streamVcsAiChat(
   prompt: string,
   repoPath: string | undefined,
   onEvent: (event: VcsAiStreamEvent) => void,
+  history?: ReadonlyArray<{ role: 'user' | 'assistant'; text: string }>,
 ): Promise<void> {
   const response = await fetch('./api/vcs/ai/chat', {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt, repoPath }),
+    body: JSON.stringify({ prompt, repoPath, history }),
   })
   if (!response.ok || !response.body) {
     const errText = await response.text().catch(() => 'AI request failed')

@@ -266,6 +266,11 @@ export function VersionControlPage({ t }: PropsRuntime<'main'> & PropsLocale<'vc
       setChatItems(prev => prev.map(item => (item.id === aiId ? updater(item) : item)))
     }
 
+    const history = chatItems
+      .filter(item => item.text.trim().length > 0)
+      .slice(-10)
+      .map(item => ({ role: item.role, text: item.text }))
+
     try {
       await streamVcsAiChat(prompt, dashboard?.activeRepoPath, (ev: VcsAiStreamEvent) => {
         if (ev.type === 'tool_start') {
@@ -279,7 +284,7 @@ export function VersionControlPage({ t }: PropsRuntime<'main'> & PropsLocale<'vc
             tools: (item.tools ?? []).map(tl => (tl.id === ev.id ? { ...tl, summary: ev.summary, ok: ev.ok } : tl)),
           }))
         } else if (ev.type === 'delta') {
-          updateAi(item => ({ ...item, text: item.text ? `${item.text}\n${ev.text}` : ev.text }))
+          updateAi(item => ({ ...item, text: `${item.text}${ev.text}` }))
         } else if (ev.type === 'confirm_required') {
           updateAi(item => ({
             ...item,
@@ -293,7 +298,7 @@ export function VersionControlPage({ t }: PropsRuntime<'main'> & PropsLocale<'vc
         } else if (ev.type === 'error') {
           updateAi(item => ({ ...item, text: ev.message }))
         }
-      })
+      }, history)
       await loadDashboard()
     } catch (err: unknown) {
       updateAi(item => ({ ...item, text: err instanceof Error ? err.message : String(err) }))
@@ -589,10 +594,16 @@ export function VersionControlPage({ t }: PropsRuntime<'main'> & PropsLocale<'vc
                 type="button"
                 className={css.btn}
                 disabled={busy}
-                onClick={() => void runAction(async () => {
-                  await vcsFetch('/git/fetch', { method: 'POST', body: '{}' })
-                  await loadGitDetails()
-                })}
+                onClick={() => {
+                  void runAction(async () => {
+                    const res = await vcsFetch<{ output?: string }>('/git/fetch', {
+                      method: 'POST',
+                      body: JSON.stringify({ repoPath: dashboard?.activeRepoPath }),
+                    })
+                    await Promise.all([loadGitDetails(), loadDashboard()])
+                    setNotice(res.output || 'Fetched remote updates')
+                  })
+                }}
               >
                 {t('git.fetch')}
               </button>
@@ -600,10 +611,16 @@ export function VersionControlPage({ t }: PropsRuntime<'main'> & PropsLocale<'vc
                 type="button"
                 className={css.btn}
                 disabled={busy}
-                onClick={() => void runAction(async () => {
-                  await vcsFetch('/git/pull', { method: 'POST', body: '{}' })
-                  await loadGitDetails()
-                })}
+                onClick={() => {
+                  void runAction(async () => {
+                    const res = await vcsFetch<{ output?: string }>('/git/pull', {
+                      method: 'POST',
+                      body: JSON.stringify({ repoPath: dashboard?.activeRepoPath }),
+                    })
+                    await Promise.all([loadGitDetails(), loadDashboard()])
+                    setNotice(res.output || 'Pulled latest changes')
+                  })
+                }}
               >
                 {t('git.pull')}
               </button>
@@ -611,10 +628,16 @@ export function VersionControlPage({ t }: PropsRuntime<'main'> & PropsLocale<'vc
                 type="button"
                 className={`${css.btn} ${css.btnPrimary}`}
                 disabled={busy}
-                onClick={() => void runAction(async () => {
-                  await vcsFetch('/git/push', { method: 'POST', body: '{}' })
-                  await loadGitDetails()
-                }, 'Pushed to origin')}
+                onClick={() => {
+                  void runAction(async () => {
+                    const res = await vcsFetch<{ output?: string }>('/git/push', {
+                      method: 'POST',
+                      body: JSON.stringify({ repoPath: dashboard?.activeRepoPath }),
+                    })
+                    await Promise.all([loadGitDetails(), loadDashboard()])
+                    setNotice(res.output || 'Pushed to origin')
+                  })
+                }}
               >
                 {t('git.push')}
               </button>
@@ -622,10 +645,16 @@ export function VersionControlPage({ t }: PropsRuntime<'main'> & PropsLocale<'vc
                 type="button"
                 className={css.btn}
                 disabled={busy}
-                onClick={() => void runAction(async () => {
-                  await vcsFetch('/git/stage', { method: 'POST', body: '{}' })
-                  await loadGitDetails()
-                })}
+                onClick={() => {
+                  void runAction(async () => {
+                    const st = await vcsFetch<GitStatusSummary>('/git/stage', {
+                      method: 'POST',
+                      body: JSON.stringify({ repoPath: dashboard?.activeRepoPath }),
+                    })
+                    await Promise.all([loadGitDetails(), loadDashboard()])
+                    setNotice(`Staged changes (${st.stagedCount} staged)`)
+                  })
+                }}
               >
                 {t('git.stageAll')}
               </button>
@@ -633,10 +662,16 @@ export function VersionControlPage({ t }: PropsRuntime<'main'> & PropsLocale<'vc
                 type="button"
                 className={css.btn}
                 disabled={busy}
-                onClick={() => void runAction(async () => {
-                  await vcsFetch('/git/unstage', { method: 'POST', body: '{}' })
-                  await loadGitDetails()
-                })}
+                onClick={() => {
+                  void runAction(async () => {
+                    await vcsFetch<GitStatusSummary>('/git/unstage', {
+                      method: 'POST',
+                      body: JSON.stringify({ repoPath: dashboard?.activeRepoPath }),
+                    })
+                    await Promise.all([loadGitDetails(), loadDashboard()])
+                    setNotice('Unstaged all changes')
+                  })
+                }}
               >
                 {t('git.unstageAll')}
               </button>

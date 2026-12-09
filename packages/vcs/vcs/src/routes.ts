@@ -784,7 +784,7 @@ export function registerVcsRoutes(ctx: Context, store: VcsStore, config: Config)
     const body = await readJsonBody(req)
     const repoPath = await resolveRepoPath(req, url, body)
     const conventional = body.conventional !== false
-    writeJson(res, 200, await generateCommitMessage(repoPath, conventional))
+    writeJson(res, 200, await generateCommitMessage(repoPath, conventional, ctx))
   })
 
   route('/api/vcs/ai/pr-description', 'required', async (req, res, url) => {
@@ -793,7 +793,7 @@ export function registerVcsRoutes(ctx: Context, store: VcsStore, config: Config)
     const repoPath = await resolveRepoPath(req, url, body)
     const headBranch = typeof body.head === 'string' ? body.head.trim() : 'HEAD'
     const baseBranch = typeof body.base === 'string' ? body.base.trim() : 'main'
-    writeJson(res, 200, await generatePullRequestText({ repoPath, headBranch, baseBranch }))
+    writeJson(res, 200, await generatePullRequestText({ ctx, repoPath, headBranch, baseBranch }))
   })
 
   route('/api/vcs/ai/conflict-suggest', 'required', async (req, res, url) => {
@@ -802,7 +802,7 @@ export function registerVcsRoutes(ctx: Context, store: VcsStore, config: Config)
     const repoPath = await resolveRepoPath(req, url, body)
     const filePath = typeof body.filePath === 'string' ? body.filePath.trim() : ''
     if (!filePath) { writeJson(res, 400, { error: 'filePath is required.' }); return }
-    writeJson(res, 200, await suggestConflictResolution(repoPath, filePath))
+    writeJson(res, 200, await suggestConflictResolution(repoPath, filePath, ctx))
   })
 
   route('/api/vcs/ai/confirm', 'required', async (req, res) => {
@@ -821,6 +821,14 @@ export function registerVcsRoutes(ctx: Context, store: VcsStore, config: Config)
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
     if (!prompt) { writeJson(res, 400, { error: 'prompt is required.' }); return }
     const repoPath = await resolveRepoPath(req, url, body)
+    const history = Array.isArray(body.history)
+      ? body.history.filter(
+          (item): item is { role: 'user' | 'assistant'; text: string } =>
+            typeof item === 'object' && item !== null
+            && ((item as { role?: unknown }).role === 'user' || (item as { role?: unknown }).role === 'assistant')
+            && typeof (item as { text?: unknown }).text === 'string',
+        )
+      : undefined
 
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
@@ -828,7 +836,9 @@ export function registerVcsRoutes(ctx: Context, store: VcsStore, config: Config)
       Connection: 'keep-alive',
     })
     await runAiVersionControlChat({
+      ctx,
       prompt,
+      history,
       userId,
       store,
       repoPath,

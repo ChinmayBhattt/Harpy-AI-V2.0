@@ -36,6 +36,8 @@ export const name = 'vcs'
 export const inject = {
   webServer: { required: false },
   tools: { required: false },
+  llm: { required: false },
+  agentDefaultModel: { required: false },
 }
 
 /** Plugin configuration accepted from `cordis.yml` / profile patches. */

@@ -6,8 +6,11 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { access, writeFile } from 'node:fs/promises'
+import { access, readFile, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-agent-default-model'
+import type { RequestMessage } from '@deepseek-ai/dsh-llm'
 import {
   analyzeLocalRepository,
   commitChanges,
@@ -39,19 +42,57 @@ import type { VcsStore } from './store.ts'
 import type { VcsAiStreamEvent } from './types.ts'
 
 interface LlmCompletionOptions {
+  ctx?: Context | undefined
   system: string
   user: string
-  maxTokens?: number
+  history?: ReadonlyArray<{ role: 'user' | 'assistant'; text: string }> | undefined
+  maxTokens?: number | undefined
+  onDelta?: ((text: string) => void) | undefined
 }
 
-/** Call configured DeepSeek/OpenAI-compatible LLM endpoint if available on the host. */
+/**
+ * Call Harpy AI's configured `ctx.llm` service (e.g. Cloudflare Workers AI,
+ * DeepSeek, OpenAI, etc.) and stream token deltas when `onDelta` is provided.
+ * Falls back to `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` env vars if `ctx.llm`
+ * is not mounted.
+ */
 async function callConfiguredLlm(options: LlmCompletionOptions): Promise<string | undefined> {
+  const llm = options.ctx?.get('llm')
+  const defaultModel = options.ctx?.get('agentDefaultModel')?.currentSelection()
+  if (llm && defaultModel) {
+    try {
+      const historyBlock = (options.history ?? []).length > 0
+        ? `Previous conversation:\n${(options.history ?? []).map(h => `${h.role === 'user' ? 'User' : 'Assistant'}: ${h.text}`).join('\n')}\n\n`
+        : ''
+      const messages: RequestMessage[] = [
+        { role: 'user', content: [{ type: 'text', text: `${historyBlock}${options.user}` }] },
+      ]
+      let full = ''
+      for await (const chunk of llm.stream({
+        provider: defaultModel.provider,
+        model: defaultModel.model,
+        ...defaultModel.reasoningEffort !== undefined ? { reasoningEffort: defaultModel.reasoningEffort } : {},
+        system: options.system,
+        messages,
+        maxTokens: options.maxTokens ?? 1200,
+      })) {
+        if (chunk.type === 'text-delta' && chunk.text) {
+          full += chunk.text
+          options.onDelta?.(chunk.text)
+        }
+      }
+      if (full.trim().length > 0) return full.trim()
+    } catch {
+      // Fall through to env-key fallback if host LLM call fails.
+    }
+  }
+
   const apiKey = process.env.DEEPSEEK_API_KEY?.trim() || process.env.OPENAI_API_KEY?.trim()
   if (!apiKey) return undefined
   const baseUrl = (process.env.DEEPSEEK_BASE_URL?.trim() || 'https://api.deepseek.com').replace(/\/+$/, '')
   const model = process.env.DEEPSEEK_MODEL?.trim() || 'deepseek-chat'
   const controller = new AbortController()
-  const timer = setTimeout(() =>{  controller.abort() }, 25_000)
+  const timer = setTimeout(() => { controller.abort() }, 25_000)
   try {
     const resp = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
@@ -66,6 +107,7 @@ async function callConfiguredLlm(options: LlmCompletionOptions): Promise<string 
         max_tokens: options.maxTokens ?? 700,
         messages: [
           { role: 'system', content: options.system },
+          ...(options.history ?? []).map(h => ({ role: h.role, content: h.text })),
           { role: 'user', content: options.user },
         ],
       }),
@@ -74,7 +116,9 @@ async function callConfiguredLlm(options: LlmCompletionOptions): Promise<string 
     const json = await resp.json() as {
       choices?: Array<{ message?: { content?: string } }>
     }
-    return json.choices?.[0]?.message?.content?.trim() || undefined
+    const text = json.choices?.[0]?.message?.content?.trim() || undefined
+    if (text) options.onDelta?.(text)
+    return text
   } catch {
     return undefined
   } finally {
@@ -117,6 +161,7 @@ function heuristicCommitMessage(
 export async function generateCommitMessage(
   repoPath: string,
   conventional = true,
+  ctx?: Context,
 ): Promise<{ message: string; category: string; analyzedFiles: number }> {
   const status = await getGitStatus(repoPath)
   const stagedDiff = await getGitDiff(repoPath, { staged: true })
@@ -129,6 +174,7 @@ export async function generateCommitMessage(
   }
 
   const llmReply = await callConfiguredLlm({
+    ctx,
     system: [
       'You are an expert software engineer writing a single concise Git commit message.',
       conventional
@@ -148,6 +194,7 @@ export async function generateCommitMessage(
 
 /** Generate a PR title and Markdown description from recent commits and branch diff. */
 export async function generatePullRequestText(options: {
+  ctx?: Context | undefined
   repoPath?: string
   headBranch: string
   baseBranch: string
@@ -161,6 +208,7 @@ export async function generatePullRequestText(options: {
   }
 
   const llmReply = await callConfiguredLlm({
+    ctx: options.ctx,
     system: 'Generate a concise Pull Request title on the first line (`TITLE: ...`) followed by a clear Markdown description with ## Summary and ## Changes.',
     user: `Source branch: ${options.headBranch}\nTarget branch: ${options.baseBranch}\nRecent commits:\n${commitsText || '(none)'}\n\nDiff sample:\n${diffText || '(none)'}`,
     maxTokens: 500,
@@ -193,6 +241,7 @@ export async function generatePullRequestText(options: {
 export async function suggestConflictResolution(
   repoPath: string,
   filePath: string,
+  ctx?: Context,
 ): Promise<{ suggestion: string; explanation: string }> {
   const conflicts = await getConflictedFiles(repoPath)
   const target = conflicts.find(c => c.path === filePath)
@@ -200,6 +249,7 @@ export async function suggestConflictResolution(
     throw new Error(`No conflict found for ${filePath}`)
   }
   const llmReply = await callConfiguredLlm({
+    ctx,
     system: 'You are resolving a Git merge conflict. Return the clean resolved file content inside a single ```resolved code block, followed by a brief explanation.',
     user: `File: ${filePath}\n\n${target.content.slice(0, 14_000)}`,
     maxTokens: 1500,
@@ -305,13 +355,15 @@ export async function executeConfirmedAction(options: {
  * `VcsAiStreamEvent` updates backed by real Git and GitHub API operations.
  */
 export async function runAiVersionControlChat(options: {
+  ctx?: Context | undefined
   prompt: string
+  history?: ReadonlyArray<{ role: 'user' | 'assistant'; text: string }> | undefined
   userId: string
   store: VcsStore
   repoPath?: string
   emit: (event: VcsAiStreamEvent) => void
 }): Promise<void> {
-  const { prompt, userId, store, emit } = options
+  const { ctx, prompt, history, userId, store, emit } = options
   const lower = prompt.toLowerCase()
   const prefs = await store.getPreferences(userId)
   const account = await store.getAccount(userId)
@@ -629,38 +681,52 @@ export async function runAiVersionControlChat(options: {
     const analysis = await step('analyze_repository', 'Inspecting repository structure, commits, and status', () =>
       analyzeLocalRepository(repoPath),
     )
+    let readmeSnippet = ''
+    try {
+      readmeSnippet = (await readFile(join(resolve(repoPath), 'README.md'), 'utf8')).slice(0, 2000)
+    } catch {
+      readmeSnippet = ''
+    }
     const repos = account
       ? await step('github_repos', 'Checking GitHub metadata', () => listRepositories(account.accessToken)).catch(() => [])
       : []
 
+    let streamedAny = false
     const llmAnswer = await callConfiguredLlm({
-      system: 'You are Harpy AI Version Control Assistant. Answer the user accurately using ONLY the observed repository data below. Never invent files or results.',
+      ctx,
+      history,
+      system: 'You are Harpy AI Version Control Assistant. Answer the user accurately and helpfully using ONLY the observed repository data below. Never invent files or results.',
       user: [
         `User request: ${prompt}`,
         `Active repo path: ${repoPath}`,
-        `Branch: ${analysis.status.branch} (ahead ${analysis.status.ahead}, behind ${analysis.status.behind})`,
+        `Branch: ${analysis.status.branch || '(none)'} (ahead ${analysis.status.ahead}, behind ${analysis.status.behind})`,
         `Uncommitted files (${analysis.status.files.length}): ${analysis.status.files.map(f => `${f.status}:${f.path}`).join(', ') || 'clean'}`,
-        `Top-level entries: ${analysis.topLevelEntries.join(', ')}`,
-        `Recent commits:\n${analysis.recentCommits.map(c => `${c.shortHash} ${c.date} ${c.authorName}: ${c.subject}`).join('\n')}`,
-        analysis.packageJson ? `package.json dependencies: ${JSON.stringify({ dependencies: analysis.packageJson.dependencies, devDependencies: analysis.packageJson.devDependencies })}` : '',
+        `Top-level entries: ${analysis.topLevelEntries.join(', ') || '(none)'}`,
+        `Recent commits:\n${analysis.recentCommits.map(c => `${c.shortHash} ${c.date} ${c.authorName}: ${c.subject}`).join('\n') || '(none)'}`,
+        analysis.packageJson ? `package.json: ${JSON.stringify({ name: analysis.packageJson.name, scripts: analysis.packageJson.scripts, dependencies: analysis.packageJson.dependencies, devDependencies: analysis.packageJson.devDependencies })}` : '',
+        readmeSnippet ? `README.md excerpt:\n${readmeSnippet}` : '',
         repos.length > 0 ? `Accessible GitHub repos count: ${repos.length}` : '',
       ].filter(Boolean).join('\n\n'),
-      maxTokens: 900,
+      maxTokens: 1200,
+      onDelta: (chunkText) => {
+        streamedAny = true
+        emit({ type: 'delta', text: chunkText })
+      },
     })
 
-    const fallback = [
-      `### Repository Analysis (\`${basename(repoPath)}\`)`,
-      `- **Branch:** \`${analysis.status.branch}\` (${analysis.status.ahead} ahead, ${analysis.status.behind} behind)`,
-      `- **Working tree:** ${analysis.status.clean ? 'Clean' : `${analysis.status.files.length} changed file(s)`}`,
-      `- **Top-level structure:** ${analysis.topLevelEntries.slice(0, 20).map(e => `\`${e}\``).join(', ')}`,
-      analysis.recentCommits.length > 0
-        ? `- **Recent commits:**\n${analysis.recentCommits.slice(0, 5).map(c => `  - \`${c.shortHash}\` ${c.subject} (${c.authorName})`).join('\n')}`
-        : '- **Recent commits:** None',
-    ].join('\n')
-
-    const text = llmAnswer || fallback
-    emit({ type: 'delta', text })
-    emit({ type: 'done', summary: 'Analysis complete' })
+    if (!streamedAny) {
+      const fallback = [
+        `### Repository Analysis (\`${basename(repoPath)}\`)`,
+        `- **Branch:** \`${analysis.status.branch || 'N/A'}\` (${analysis.status.ahead} ahead, ${analysis.status.behind} behind)`,
+        `- **Working tree:** ${analysis.status.clean ? 'Clean' : `${analysis.status.files.length} changed file(s)`}`,
+        `- **Top-level structure:** ${analysis.topLevelEntries.slice(0, 20).map(e => `\`${e}\``).join(', ') || 'No files found'}`,
+        analysis.recentCommits.length > 0
+          ? `- **Recent commits:**\n${analysis.recentCommits.slice(0, 5).map(c => `  - \`${c.shortHash}\` ${c.subject} (${c.authorName})`).join('\n')}`
+          : '- **Recent commits:** None',
+      ].join('\n')
+      emit({ type: 'delta', text: fallback })
+    }
+    emit({ type: 'done', summary: llmAnswer ? 'Response complete' : 'Analysis complete' })
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err)
     emit({ type: 'error', message })
