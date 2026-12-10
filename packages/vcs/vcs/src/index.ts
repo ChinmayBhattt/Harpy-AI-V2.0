@@ -7,8 +7,13 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
+import { registerDesktopDownloadRoutes } from './desktop-download.ts'
 import { registerDocGen } from './doc-gen.ts'
+import { registerEffortRoutes } from './effort-routes.ts'
 import { registerImageGen } from './image-gen.ts'
+import { registerProjectsAndLibraryRoutes } from './projects-library.ts'
+import { registerSkillsRoutes } from './skills-routes.ts'
+import { registerStorageRoutes } from './storage-routes.ts'
 import { registerVcsRoutes } from './routes.ts'
 import { resolveVcsStateDir, VcsStore } from './store.ts'
 import { registerVcsTools } from './tools.ts'
@@ -65,6 +70,11 @@ export const Config: Schema<VcsConfig> = Schema.object({
 export function apply(ctx: Context, config: VcsConfig = {}): void {
   const store = new VcsStore(resolveVcsStateDir(config.stateDirName))
   registerVcsRoutes(ctx, store, config)
+  registerStorageRoutes(ctx)
+  registerProjectsAndLibraryRoutes(ctx)
+  registerDesktopDownloadRoutes(ctx)
+  registerEffortRoutes(ctx)
+  registerSkillsRoutes(ctx)
   registerVcsTools(ctx, store)
   registerImageGen(ctx)
   registerDocGen(ctx)

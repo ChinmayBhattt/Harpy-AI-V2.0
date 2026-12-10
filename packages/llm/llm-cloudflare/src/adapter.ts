@@ -233,13 +233,33 @@ export class CloudflareWorkersAiAdapter extends LlmAdapter {
     const endpoint = `${baseURL.replace(/\/+$/, '')}/chat/completions`
     const startedAt = Date.now()
 
+    const effort = (process.env.DSH_EFFORT_LEVEL ?? 'medium').toLowerCase()
+    const effortMaxTokens = effort === 'low'
+      ? 1024
+      : effort === 'high'
+        ? 8192
+        : effort === 'extra'
+          ? 16384
+          : 4096
+    const effortInstruction = effort === 'low'
+      ? '\n\n[Response Effort: Low — Keep your answer concise, direct, and focused on essentials.]'
+      : effort === 'high'
+        ? '\n\n[Response Effort: High — Provide thorough, detailed reasoning and comprehensive coverage.]'
+        : effort === 'extra'
+          ? '\n\n[Response Effort: Extra — Provide maximum depth, exhaustive detail, edge cases, and complete examples.]'
+          : ''
+
+    const systemWithEffort = options.system ? `${options.system}${effortInstruction}` : (effortInstruction.trim() || undefined)
     const body: Record<string, unknown> = {
       model: options.model || cfg.defaultModel,
-      messages: serializeMessages(options.system, options.messages),
+      messages: serializeMessages(systemWithEffort, options.messages),
       stream: true,
+      max_tokens: effortMaxTokens,
     }
     if (options.temperature !== undefined) body['temperature'] = options.temperature
-    if (options.maxTokens !== undefined) body['max_tokens'] = options.maxTokens
+    if (options.maxTokens !== undefined && process.env.DSH_EFFORT_LEVEL === undefined) {
+      body['max_tokens'] = options.maxTokens
+    }
     if (options.stop !== undefined && options.stop.length > 0) body['stop'] = options.stop
     if (options.tools !== undefined && options.tools.length > 0) {
       body['tools'] = options.tools.map(t => ({

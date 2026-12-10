@@ -278,6 +278,18 @@ export class CommandUiRuntime extends Service implements CommandUiContract {
     }
     const contribution = this.live.contributions.get(name)
     if (contribution !== undefined && contribution.available(pick.session)) {
+      if (contribution.label?.().startsWith('/')) {
+        const slashText = `/${name} `
+        return {
+          insert: {
+            source: 'reference',
+            ref: slashText,
+            label: `/${name}`,
+            appearance: 'session',
+            clipboardText: slashText,
+          },
+        }
+      }
       this.invoke(name, contribution.ui, pick.session, { via: 'menu', span: pick.span })
       return 'handled'
     }

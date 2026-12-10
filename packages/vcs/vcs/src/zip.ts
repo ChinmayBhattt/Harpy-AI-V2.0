@@ -3,7 +3,7 @@
  * (`crc32` and `deflateRawSync`) for generating OOXML (`.docx`, `.xlsx`, `.pptx`) files.
  */
 
-import { crc32, deflateRawSync } from 'node:zlib'
+import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib'
 
 export interface ZipEntry {
   name: string
@@ -85,4 +85,30 @@ export function buildZip(entries: ZipEntry[]): Buffer {
   eocd.writeUInt16LE(0, 20) // Comment length
 
   return Buffer.concat([...localChunks, centralDir, eocd])
+}
+
+/** Extract entries from a standard PKZIP buffer (supports stored method 0 and deflate method 8). */
+export function extractZipEntries(zipBuf: Buffer): Array<{ name: string; data: Buffer }> {
+  const entries: Array<{ name: string; data: Buffer }> = []
+  let offset = 0
+  while (offset + 30 <= zipBuf.length) {
+    const sig = zipBuf.readUInt32LE(offset)
+    if (sig !== 0x04034b50) break
+    const method = zipBuf.readUInt16LE(offset + 8)
+    const compressedSize = zipBuf.readUInt32LE(offset + 18)
+    const nameLen = zipBuf.readUInt16LE(offset + 26)
+    const extraLen = zipBuf.readUInt16LE(offset + 28)
+    const nameStart = offset + 30
+    const dataStart = nameStart + nameLen + extraLen
+    const dataEnd = dataStart + compressedSize
+    if (dataEnd > zipBuf.length) break
+    const name = zipBuf.subarray(nameStart, nameStart + nameLen).toString('utf8')
+    const raw = zipBuf.subarray(dataStart, dataEnd)
+    const data = method === 8 ? inflateRawSync(raw) : raw
+    if (!name.endsWith('/')) {
+      entries.push({ name, data })
+    }
+    offset = dataEnd
+  }
+  return entries
 }

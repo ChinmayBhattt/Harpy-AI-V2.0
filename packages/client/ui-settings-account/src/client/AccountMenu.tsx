@@ -169,6 +169,32 @@ function TokenActivityHeatmap({ days }: { days: Record<string, number> }) {
   )
 }
 
+function DownloadIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+      <polyline points="7 10 12 15 17 10" />
+      <line x1="12" y1="15" x2="12" y2="3" />
+    </svg>
+  )
+}
+
+function AppleIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z" />
+    </svg>
+  )
+}
+
+function WindowsIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M3 5.5L10.5 4.4V11.5H3V5.5ZM11.5 4.2L21 2.8V11.5H11.5V4.2ZM3 12.5H10.5V19.6L3 18.5V12.5ZM11.5 12.5H21V21.2L11.5 19.8V12.5Z" />
+    </svg>
+  )
+}
+
 /**
  * Render the sidebar account menu and User Profile modal.
  * @param props - sidebar geometry, settings navigation and account operations.
@@ -181,6 +207,9 @@ export function AccountMenu({
   const [imgError, setImgError] = useState(false)
   const [open, setOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
+  const [downloadOpen, setDownloadOpen] = useState(false)
+  const [downloadingPlatform, setDownloadingPlatform] = useState<'mac' | 'win' | null>(null)
+  const [downloadError, setDownloadError] = useState<string | null>(null)
   const [draftName, setDraftName] = useState('')
   const [draftUsername, setDraftUsername] = useState('')
   const [draftAbout, setDraftAbout] = useState('')
@@ -219,7 +248,7 @@ export function AccountMenu({
     setDraftAbout(profile.about ?? '')
     setDraftAvatar(profile.avatar)
     setSaveNote('')
-    void fetch('./api/auth/supabase/activity', { credentials: 'same-origin', cache: 'no-store' })
+    void fetch('/api/auth/supabase/activity', { credentials: 'same-origin', cache: 'no-store' })
       .then(async res => res.ok ? await res.json() as { days?: Record<string, number> } : undefined)
       .then((data) => { if (data?.days) setActivityDays(data.days) })
       .catch(() => {})
@@ -301,6 +330,7 @@ export function AccountMenu({
         ...(signedIn ? [{ id: 'profile', label: 'Profile', icon: <IconUserOutlineRegular size={14} /> }] : []),
         { id: 'settings', label: t('settings'), icon: <IconSettingsOutlineRegular size={14} />,
           ...(settingsShortcut === undefined ? {} : { shortcut: settingsShortcut }) },
+        { id: 'download-app', label: 'Download App', icon: <DownloadIcon /> },
         ...(signedIn ? [{ id: 'signout', label: t('signOut'), icon: <LogoutIcon />, disabled: busy }]
           : [{ id: 'signin', label: t('signIn'), icon: <IconUserOutlineRegular size={14} /> }]),
       ]}
@@ -308,6 +338,7 @@ export function AccountMenu({
       onSelect={(id) => {
         if (id === 'profile') { setOpen(false); setProfileOpen(true) }
         else if (id === 'settings') { setOpen(false); trigger.current?.focus(); openSettings() }
+        else if (id === 'download-app') { setOpen(false); setDownloadOpen(true) }
         else if (id === 'signin') handleSignIn()
         else handleSignOut()
       }} />
@@ -460,6 +491,137 @@ export function AccountMenu({
               </button>
             </div>
           </div>
+        </div>
+      </div>
+    )}
+    {downloadOpen && (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Download Harpy AI Desktop"
+        onClick={() => { setDownloadOpen(false) }}
+        style={{
+          position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0, 0, 0, 0.65)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16,
+        }}
+      >
+        <div
+          onClick={(e) => { e.stopPropagation() }}
+          style={{
+            width: '100%', maxWidth: 440, borderRadius: 16,
+            background: '#1E1A17', border: '1px solid rgba(212, 176, 106, 0.2)',
+            boxShadow: '0 24px 60px rgba(0, 0, 0, 0.65)', padding: 24,
+            display: 'flex', flexDirection: 'column', gap: 16, color: '#F2E9D8',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div>
+              <div style={{ fontSize: 16, fontWeight: 600 }}>Download Harpy AI Desktop</div>
+              <div style={{ fontSize: 12, color: '#A39582', marginTop: 2 }}>
+                Install Harpy AI as a standalone app on your computer.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => { setDownloadOpen(false) }}
+              aria-label="Close"
+              style={{ background: 'transparent', border: 0, color: '#A39582', cursor: 'pointer', fontSize: 18, lineHeight: 1 }}
+            >
+              ×
+            </button>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <button
+              type="button"
+              disabled={downloadingPlatform !== null}
+              onClick={() => {
+                setDownloadingPlatform('mac')
+                setDownloadError(null)
+                void fetch('/api/vcs/desktop/download?platform=mac', { credentials: 'include' })
+                  .then(async (res) => {
+                    if (!res.ok) throw new Error(`Download failed (${res.status})`)
+                    const blob = await res.blob()
+                    if (blob.size < 100) throw new Error('Installer package was empty.')
+                    const url = URL.createObjectURL(blob)
+                    const a = document.createElement('a')
+                    a.href = url
+                    a.download = 'Harpy-AI-macOS.dmg'
+                    document.body.appendChild(a)
+                    a.click()
+                    a.remove()
+                    URL.revokeObjectURL(url)
+                    setDownloadOpen(false)
+                  })
+                  .catch((err) => {
+                    setDownloadError(err instanceof Error ? err.message : String(err))
+                  })
+                  .finally(() => { setDownloadingPlatform(null) })
+              }}
+              style={{
+                display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8,
+                padding: '18px 14px', borderRadius: 12, cursor: 'pointer',
+                background: 'rgba(200, 162, 90, 0.12)', border: '1px solid rgba(200, 162, 90, 0.35)',
+                color: '#F2E9D8', textAlign: 'center',
+              }}
+            >
+              <AppleIcon />
+              <div style={{ fontSize: 14, fontWeight: 600 }}>
+                {downloadingPlatform === 'mac' ? 'Preparing…' : 'Download for Mac'}
+              </div>
+              <div style={{ fontSize: 11, color: '#C8A25A' }}>macOS · .dmg</div>
+            </button>
+
+            <button
+              type="button"
+              disabled={downloadingPlatform !== null}
+              onClick={() => {
+                setDownloadingPlatform('win')
+                setDownloadError(null)
+                void fetch('/api/vcs/desktop/download?platform=win', { credentials: 'include' })
+                  .then(async (res) => {
+                    if (!res.ok) throw new Error(`Download failed (${res.status})`)
+                    const blob = await res.blob()
+                    if (blob.size < 100) throw new Error('Installer package was empty.')
+                    const disp = res.headers.get('content-disposition') ?? ''
+                    const match = /filename="([^"]+)"/.exec(disp)
+                    const url = URL.createObjectURL(blob)
+                    const a = document.createElement('a')
+                    a.href = url
+                    a.download = match?.[1] ?? 'Harpy-AI-Windows.zip'
+                    document.body.appendChild(a)
+                    a.click()
+                    a.remove()
+                    URL.revokeObjectURL(url)
+                    setDownloadOpen(false)
+                  })
+                  .catch((err) => {
+                    setDownloadError(err instanceof Error ? err.message : String(err))
+                  })
+                  .finally(() => { setDownloadingPlatform(null) })
+              }}
+              style={{
+                display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8,
+                padding: '18px 14px', borderRadius: 12, cursor: 'pointer',
+                background: 'rgba(255, 255, 255, 0.04)', border: '1px solid rgba(255, 255, 255, 0.14)',
+                color: '#F2E9D8', textAlign: 'center',
+              }}
+            >
+              <WindowsIcon />
+              <div style={{ fontSize: 14, fontWeight: 600 }}>
+                {downloadingPlatform === 'win' ? 'Preparing…' : 'Download for Windows'}
+              </div>
+              <div style={{ fontSize: 11, color: '#A39582' }}>Windows · .exe / .zip</div>
+            </button>
+          </div>
+          <div style={{ fontSize: 11, color: '#8C7F6E', lineHeight: 1.4 }}>
+            macOS: Drag <strong style={{ color: '#D4B06A' }}>Harpy AI.app</strong> to Applications. If Gatekeeper blocks first launch, open <strong style={{ color: '#D4B06A' }}>System Settings → Privacy &amp; Security → Open Anyway</strong>.
+          </div>
+          {downloadError && (
+            <div style={{ fontSize: 12, color: '#fca5a5', background: 'rgba(239,68,68,0.1)', padding: '8px 10px', borderRadius: 8 }}>
+              {downloadError}
+            </div>
+          )}
         </div>
       </div>
     )}

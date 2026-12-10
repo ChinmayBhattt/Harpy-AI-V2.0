@@ -104,6 +104,36 @@ export function apply(ctx: ClientContext): void {
         ui: { kind: 'action', run: () => {} },
       }), `ui-commands: ${action.name} action`)
     }
+
+    scope.effect(() => {
+      let active = true
+      let disposers: Array<() => void> = []
+      const loadSkills = (): void => {
+        void fetch('/api/vcs/skills', { credentials: 'include', cache: 'no-store' })
+          .then(async res => (res.ok ? await res.json() as { skills?: Array<{ name: string; description: string }> } : undefined))
+          .then((data) => {
+            if (!active || !data?.skills) return
+            for (const dispose of disposers) dispose()
+            disposers = data.skills.map(skill => command.register({
+              name: skill.name,
+              label: () => `/${skill.name}`,
+              description: () => skill.description,
+              icon: CreateImageIcon,
+              available: () => true,
+              ui: { kind: 'action', run: () => {} },
+            }))
+          })
+          .catch(() => {})
+      }
+      loadSkills()
+      window.addEventListener('harpy:skills-updated', loadSkills)
+      return () => {
+        active = false
+        window.removeEventListener('harpy:skills-updated', loadSkills)
+        for (const dispose of disposers) dispose()
+        disposers = []
+      }
+    }, 'ui-commands: custom skills')
     scope.slots.inject('conversation.input.overlay', () => scope.slots.register({
       name: 'conversation.input.overlay',
       id: 'command-popup',

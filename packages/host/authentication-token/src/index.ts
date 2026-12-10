@@ -223,9 +223,11 @@ function collectTokenActivity(): Record<string, number> {
       try {
         const st = statSync(full)
         if (st.isDirectory()) walk(full, depth + 1)
-        else if (st.isFile() && name.endsWith('.jsonl')) {
-          const day = new Date(st.mtimeMs).toISOString().slice(0, 10)
-          const tokens = Math.max(1, Math.round(st.size / 120))
+        else if (st.isFile() && (name.endsWith('.jsonl') || name.endsWith('.jsonl.zstd'))) {
+          const d = new Date(st.mtimeMs)
+          const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+          const divisor = name.endsWith('.jsonl.zstd') ? 18 : 120
+          const tokens = Math.max(50, Math.round(st.size / divisor))
           counts[day] = (counts[day] ?? 0) + tokens
         }
       } catch {
