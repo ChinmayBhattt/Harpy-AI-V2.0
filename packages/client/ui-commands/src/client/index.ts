@@ -86,14 +86,24 @@ export function apply(ctx: ClientContext): void {
   ctx.inject(['slots', 'commandUi', 'sessions'], (scope: ClientContext) => {
     const command = scope.commandUi
     const sessions = scope.get('sessions') as ISessions
-    scope.effect(() => command.register({
-      name: 'create-image',
-      label: () => t('label.createImage'),
-      description: () => t('description.createImage'),
-      icon: CreateImageIcon,
-      available: () => true,
-      ui: { kind: 'action', run: () => {} },
-    }), 'ui-commands: create-image action')
+    const createActions: ReadonlyArray<{ name: string; labelKey: CommandKey; descKey: CommandKey }> = [
+      { name: 'create-image', labelKey: 'label.createImage', descKey: 'description.createImage' },
+      { name: 'create-pdf', labelKey: 'label.createPdf', descKey: 'description.createPdf' },
+      { name: 'create-docx', labelKey: 'label.createDocx', descKey: 'description.createDocx' },
+      { name: 'create-sheet', labelKey: 'label.createSheet', descKey: 'description.createSheet' },
+      { name: 'create-slides', labelKey: 'label.createSlides', descKey: 'description.createSlides' },
+      { name: 'create-canvas', labelKey: 'label.createCanvas', descKey: 'description.createCanvas' },
+    ]
+    for (const action of createActions) {
+      scope.effect(() => command.register({
+        name: action.name,
+        label: () => t(action.labelKey),
+        description: () => t(action.descKey),
+        icon: CreateImageIcon,
+        available: () => true,
+        ui: { kind: 'action', run: () => {} },
+      }), `ui-commands: ${action.name} action`)
+    }
     scope.slots.inject('conversation.input.overlay', () => scope.slots.register({
       name: 'conversation.input.overlay',
       id: 'command-popup',

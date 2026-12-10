@@ -139,23 +139,20 @@ export function apply(ctx: ClientContext): void {
         }
       })
       const normalizedQuery = query.trim().toLowerCase()
-      const showCreateImage = drilled === undefined && (
-        normalizedQuery.length === 0
-        || 'create_image'.includes(normalizedQuery)
-        || 'create image'.includes(normalizedQuery)
-        || 'image'.includes(normalizedQuery)
-      )
-      const createImageRows = showCreateImage
-        ? [{
-            name: 'Create_Image',
-            description: t('createImage.description'),
+      const createRows = drilled === undefined
+        ? CREATE_TAG_OPTIONS.filter(item =>
+            normalizedQuery.length === 0
+            || item.keywords.some(kw => kw.includes(normalizedQuery)),
+          ).map(item => ({
+            name: item.name,
+            description: t(item.descriptionKey),
             icon: 'session' as const,
             section: t('section.actions'),
-            value: JSON.stringify({ kind: 'create-image' } satisfies ReferenceCandidateValue),
-          }]
+            value: JSON.stringify({ kind: 'create-tag', tag: item.name } satisfies ReferenceCandidateValue),
+          }))
         : []
       return [
-        ...createImageRows,
+        ...createRows,
         ...fileItems.flatMap(candidate => fileCandidate(candidate, quoted === true, withLocation, t)),
         ...sessionRows.filter(item => item.child).map(item => item.row),
         ...sessionRows.filter(item => !item.child).map(item => item.row),
@@ -187,14 +184,15 @@ export function apply(ctx: ClientContext): void {
           },
         }
       }
-      if (value?.kind === 'create-image') {
+      if (value?.kind === 'create-tag') {
+        const mention = `@${value.tag}`
         return {
           insert: {
             source: 'reference',
-            ref: '@Create_Image',
-            label: 'Create_Image',
+            ref: mention,
+            label: value.tag,
             appearance: 'session',
-            clipboardText: '@Create_Image',
+            clipboardText: mention,
           },
         }
       }
@@ -242,10 +240,19 @@ function absoluteMention(mention: string, directory: string | undefined): string
   return formatFileMention({ path, kind: 'file' }, mention.startsWith('@"')) ?? mention
 }
 
+const CREATE_TAG_OPTIONS = [
+  { name: 'Create_Image', descriptionKey: 'createImage.description', keywords: ['create_image', 'create image', 'image'] },
+  { name: 'Create_PDF', descriptionKey: 'createPdf.description', keywords: ['create_pdf', 'create pdf', 'pdf'] },
+  { name: 'Create_Docx', descriptionKey: 'createDocx.description', keywords: ['create_docx', 'create docx', 'docx', 'word'] },
+  { name: 'Create_Sheet', descriptionKey: 'createSheet.description', keywords: ['create_sheet', 'create sheet', 'sheet', 'excel', 'xlsx', 'csv'] },
+  { name: 'Create_Slides', descriptionKey: 'createSlides.description', keywords: ['create_slides', 'create slides', 'slides', 'pptx', 'powerpoint'] },
+  { name: 'Create_Canvas', descriptionKey: 'createCanvas.description', keywords: ['create_canvas', 'create canvas', 'canvas', 'diagram'] },
+] as const
+
 type ReferenceCandidateValue =
   | { kind: 'file'; fileKind: FileReferenceCandidate['kind']; label: string; mention: string }
   | { kind: 'session'; label: string; mention: string }
-  | { kind: 'create-image' }
+  | { kind: 'create-tag'; tag: string }
 
 /**
  * The breadcrumb of a drilled directory listing, from the workspace root down

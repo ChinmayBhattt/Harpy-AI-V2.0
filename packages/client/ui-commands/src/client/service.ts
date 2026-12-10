@@ -251,17 +251,28 @@ export class CommandUiRuntime extends Service implements CommandUiContract {
     return req.query === '' ? sectionRows(visible, this.t) : new TextSearchIndex(visible, row => ({ fuzzy: [row.name, row.label] })).search(req.query)
   }
 
+  private static readonly CREATE_TAGS: Readonly<Record<string, string>> = {
+    'create-image': 'Create_Image',
+    'create-pdf': 'Create_PDF',
+    'create-docx': 'Create_Docx',
+    'create-sheet': 'Create_Sheet',
+    'create-slides': 'Create_Slides',
+    'create-canvas': 'Create_Canvas',
+  }
+
   /** Decision table, menu column: contribution/decorated-host → popup or action; host input → claim; host bare → detached execute. */
   private dispatch(pick: InputTriggerPick): PickOutcome {
     const name = pick.candidate.name
-    if (name === 'create-image') {
+    const tag = CommandUiRuntime.CREATE_TAGS[name]
+    if (tag !== undefined) {
+      const ref = `@${tag}`
       return {
         insert: {
           source: 'reference',
-          ref: '@Create_Image',
-          label: 'Create_Image',
+          ref,
+          label: tag,
           appearance: 'session',
-          clipboardText: '@Create_Image',
+          clipboardText: ref,
         },
       }
     }
