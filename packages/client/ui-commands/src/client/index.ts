@@ -5,6 +5,7 @@
  * popupSelect shell self-registers into conversation.input.overlay with
  * per-session resolution.
  */
+import { createElement } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 // Type-only: pulls the 'conversation.input.overlay' SlotMap declaration (the
@@ -15,6 +16,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type { IconProps } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { CommandUiRuntime } from './service.ts'
 import type { PopupSelectInjected } from './PopupSelectView.tsx'
 import { PopupSelectView } from './PopupSelectView.tsx'
@@ -51,16 +53,47 @@ const NS = 'command'
 /** Required services: the '/' source registry, session scopes, commands Remote, and locale registry. */
 export const inject = ['inputTriggers', 'sessions', 'remote', 'remote.commands', 'locale']
 
+/** Decorative image icon for the Create Image entry in the Add menu. */
+function CreateImageIcon({ size = 16, className }: IconProps) {
+  return createElement(
+    'svg',
+    {
+      width: size,
+      height: size,
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      strokeWidth: 1.75,
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+      className,
+      'aria-hidden': true,
+    },
+    createElement('rect', { x: 3, y: 3, width: 18, height: 18, rx: 3 }),
+    createElement('circle', { cx: 8.5, cy: 8.5, r: 1.5 }),
+    createElement('path', { d: 'm21 15-5-5L5 21' }),
+  )
+}
+
 /**
  * Mount the command service and its per-session popupSelect overlay.
  * @param ctx - client root context.
  */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-commands: dictionaries')
+  const t = ctx.locale.bind(NS)
   ctx.plugin(CommandUiRuntime)
   ctx.inject(['slots', 'commandUi', 'sessions'], (scope: ClientContext) => {
     const command = scope.commandUi
     const sessions = scope.get('sessions') as ISessions
+    scope.effect(() => command.register({
+      name: 'create-image',
+      label: () => t('label.createImage'),
+      description: () => t('description.createImage'),
+      icon: CreateImageIcon,
+      available: () => true,
+      ui: { kind: 'action', run: () => {} },
+    }), 'ui-commands: create-image action')
     scope.slots.inject('conversation.input.overlay', () => scope.slots.register({
       name: 'conversation.input.overlay',
       id: 'command-popup',

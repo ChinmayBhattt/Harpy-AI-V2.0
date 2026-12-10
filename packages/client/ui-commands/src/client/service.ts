@@ -254,6 +254,17 @@ export class CommandUiRuntime extends Service implements CommandUiContract {
   /** Decision table, menu column: contribution/decorated-host → popup or action; host input → claim; host bare → detached execute. */
   private dispatch(pick: InputTriggerPick): PickOutcome {
     const name = pick.candidate.name
+    if (name === 'create-image') {
+      return {
+        insert: {
+          source: 'reference',
+          ref: '@Create_Image',
+          label: 'Create_Image',
+          appearance: 'session',
+          clipboardText: '@Create_Image',
+        },
+      }
+    }
     const contribution = this.live.contributions.get(name)
     if (contribution !== undefined && contribution.available(pick.session)) {
       this.invoke(name, contribution.ui, pick.session, { via: 'menu', span: pick.span })

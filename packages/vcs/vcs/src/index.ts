@@ -7,6 +7,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
+import { registerImageGen } from './image-gen.ts'
 import { registerVcsRoutes } from './routes.ts'
 import { resolveVcsStateDir, VcsStore } from './store.ts'
 import { registerVcsTools } from './tools.ts'
@@ -38,6 +39,8 @@ export const inject = {
   tools: { required: false },
   llm: { required: false },
   agentDefaultModel: { required: false },
+  systemPrompt: { required: false },
+  workingDirectory: { required: false },
 }
 
 /** Plugin configuration accepted from `cordis.yml` / profile patches. */
@@ -62,4 +65,5 @@ export function apply(ctx: Context, config: VcsConfig = {}): void {
   const store = new VcsStore(resolveVcsStateDir(config.stateDirName))
   registerVcsRoutes(ctx, store, config)
   registerVcsTools(ctx, store)
+  registerImageGen(ctx)
 }

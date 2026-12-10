@@ -138,7 +138,24 @@ export function apply(ctx: ClientContext): void {
           ),
         }
       })
+      const normalizedQuery = query.trim().toLowerCase()
+      const showCreateImage = drilled === undefined && (
+        normalizedQuery.length === 0
+        || 'create_image'.includes(normalizedQuery)
+        || 'create image'.includes(normalizedQuery)
+        || 'image'.includes(normalizedQuery)
+      )
+      const createImageRows = showCreateImage
+        ? [{
+            name: 'Create_Image',
+            description: t('createImage.description'),
+            icon: 'session' as const,
+            section: t('section.actions'),
+            value: JSON.stringify({ kind: 'create-image' } satisfies ReferenceCandidateValue),
+          }]
+        : []
       return [
+        ...createImageRows,
         ...fileItems.flatMap(candidate => fileCandidate(candidate, quoted === true, withLocation, t)),
         ...sessionRows.filter(item => item.child).map(item => item.row),
         ...sessionRows.filter(item => !item.child).map(item => item.row),
@@ -167,6 +184,17 @@ export function apply(ctx: ClientContext): void {
             label: value.fileKind === 'directory' ? `${value.label}/` : value.label,
             appearance: value.fileKind === 'directory' ? 'folder' : 'file',
             clipboardText: mention,
+          },
+        }
+      }
+      if (value?.kind === 'create-image') {
+        return {
+          insert: {
+            source: 'reference',
+            ref: '@Create_Image',
+            label: 'Create_Image',
+            appearance: 'session',
+            clipboardText: '@Create_Image',
           },
         }
       }
@@ -217,6 +245,7 @@ function absoluteMention(mention: string, directory: string | undefined): string
 type ReferenceCandidateValue =
   | { kind: 'file'; fileKind: FileReferenceCandidate['kind']; label: string; mention: string }
   | { kind: 'session'; label: string; mention: string }
+  | { kind: 'create-image' }
 
 /**
  * The breadcrumb of a drilled directory listing, from the workspace root down
