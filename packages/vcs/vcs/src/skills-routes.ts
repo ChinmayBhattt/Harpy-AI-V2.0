@@ -321,4 +321,61 @@ export function registerSkillsRoutes(ctx: Context): void {
       sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
     }
   })
+
+  route('/api/vcs/transcribe', 'POST', async (req, res) => {
+    try {
+      const body = await readJsonBody(req)
+      const audioB64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : ''
+      if (!audioB64) {
+        sendJson(res, 400, { error: 'audioBase64 is required.' })
+        return
+      }
+      const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim()
+      const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim()
+      if (!accountId || !apiToken) {
+        sendJson(res, 400, { error: 'Cloudflare Workers AI is not configured in .env.' })
+        return
+      }
+      const audioBytes = Buffer.from(audioB64, 'base64')
+      // Try Whisper Large v3 Turbo first (accepts base64 audio JSON), fallback to Whisper (uint8 array JSON)
+      let cfRes = await fetch(
+        `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/@cf/openai/whisper-large-v3-turbo`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ audio: audioB64 }),
+        },
+      )
+      if (!cfRes.ok) {
+        cfRes = await fetch(
+          `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/@cf/openai/whisper`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${apiToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ audio: Array.from(audioBytes) }),
+          },
+        )
+      }
+      const cfJson = await cfRes.json().catch(() => ({})) as {
+        success?: boolean
+        errors?: Array<{ message?: string }>
+        result?: { text?: string }
+      }
+      if (!cfRes.ok || cfJson.success === false) {
+        const msg = cfJson.errors?.map(e => e.message).filter(Boolean).join('; ') || `Transcription failed (${cfRes.status})`
+        sendJson(res, 502, { error: msg })
+        return
+      }
+      const text = (cfJson.result?.text ?? '').trim()
+      sendJson(res, 200, { text })
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+  })
 }

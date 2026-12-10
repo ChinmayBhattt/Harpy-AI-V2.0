@@ -38,7 +38,7 @@ async function findPrebuiltArtifact(exts: string[]): Promise<string | null> {
   return null
 }
 
-async function ensureMacDmg(serverOrigin: string, repoRoot: string): Promise<string> {
+async function ensureMacDmg(_serverOrigin: string, repoRoot: string): Promise<string> {
   const prebuilt = await findPrebuiltArtifact(['.dmg'])
   if (prebuilt) return prebuilt
 
@@ -56,13 +56,29 @@ async function ensureMacDmg(serverOrigin: string, repoRoot: string): Promise<str
   await mkdir(macOsDir, { recursive: true })
   await mkdir(resourcesDir, { recursive: true })
 
-  const pngIcon = resolve(repoRoot, 'apps/desktop/resources/icon-macos.png')
-  let hasIcon = false
+  const pngIcon = resolve(repoRoot, 'apps/web/public/icon-512.png')
+  let iconFile = ''
   try {
-    await copyFile(pngIcon, join(resourcesDir, 'icon.png'))
-    hasIcon = true
+    const iconsetDir = join(stagingDir, 'HarpyAI.iconset')
+    const icnsOut = join(resourcesDir, 'icon.icns')
+    await mkdir(iconsetDir, { recursive: true })
+    const sizes = [16, 32, 64, 128, 256, 512]
+    for (const sz of sizes) {
+      await execFileAsync('sips', ['-z', String(sz), String(sz), pngIcon, '--out', join(iconsetDir, `icon_${sz}x${sz}.png`)])
+      if (sz <= 256) {
+        await execFileAsync('sips', ['-z', String(sz * 2), String(sz * 2), pngIcon, '--out', join(iconsetDir, `icon_${sz}x${sz}@2x.png`)])
+      }
+    }
+    await execFileAsync('iconutil', ['-c', 'icns', iconsetDir, '-o', icnsOut])
+    await rm(iconsetDir, { recursive: true, force: true })
+    iconFile = 'icon.icns'
   } catch {
-    // Optional icon resource.
+    try {
+      await copyFile(pngIcon, join(resourcesDir, 'icon.png'))
+      iconFile = 'icon.png'
+    } catch {
+      // Optional icon resource.
+    }
   }
 
   const infoPlist = `<?xml version="1.0" encoding="UTF-8"?>
@@ -77,7 +93,7 @@ async function ensureMacDmg(serverOrigin: string, repoRoot: string): Promise<str
   <string>Harpy AI</string>
   <key>CFBundleDisplayName</key>
   <string>Harpy AI</string>
-  ${hasIcon ? '<key>CFBundleIconFile</key>\n  <string>icon.png</string>' : ''}
+  ${iconFile ? `<key>CFBundleIconFile</key>\n  <string>${iconFile}</string>` : ''}
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -86,28 +102,23 @@ async function ensureMacDmg(serverOrigin: string, repoRoot: string): Promise<str
   <string>1</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
 </dict>
 </plist>
 `
 
   const launcherScript = `#!/bin/bash
 set -euo pipefail
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 REPO_ROOT="${repoRoot.replaceAll('"', '\\"')}"
-URL="${serverOrigin.replaceAll('"', '\\"')}"
 
-if ! lsof -i :3080 >/dev/null 2>&1; then
-  if [ -d "$REPO_ROOT" ] && command -v node >/dev/null 2>&1; then
-    cd "$REPO_ROOT"
-    nohup node --heapsnapshot-near-heap-limit=1 --report-on-fatalerror --import tsx/esm apps/cli/src/bin.ts web --no-open >/tmp/harpy-ai-desktop.log 2>&1 &
-    sleep 2
-  fi
+if [ -x "$REPO_ROOT/node_modules/.bin/tsx" ] && [ -d "$REPO_ROOT/apps/desktop" ]; then
+  cd "$REPO_ROOT/apps/desktop"
+  exec "$REPO_ROOT/node_modules/.bin/tsx" scripts/dev.ts --skip-build >/tmp/harpy-ai-desktop.log 2>&1
 fi
 
-if [ -d "/Applications/Google Chrome.app" ]; then
-  open -a "Google Chrome" --args --app="$URL"
-else
-  open "$URL"
-fi
+osascript -e 'display dialog "Harpy AI desktop runtime not found at '"$REPO_ROOT"'." buttons {"OK"} default button "OK"'
 `
 
   await writeFile(join(contentsDir, 'Info.plist'), infoPlist, 'utf8')

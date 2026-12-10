@@ -9,11 +9,10 @@ import type {
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { audioBase64, type Recording } from './audio.ts'
 import { failureText } from './failure-text.ts'
-import { canRecord, localProvider, selectedProvider, voiceGuidance } from './guidance.ts'
+import { canRecord, localProvider, selectedProvider } from './guidance.ts'
 import type { MicrophoneDevice } from './microphone-device.ts'
 import type { SpeechReadiness } from './readiness.ts'
 import { Waveform } from './Waveform.tsx'
-import { VoiceSetupDialog } from './VoiceSetupDialog.tsx'
 import { NS } from './locales.ts'
 import { Button, IconCloseOutlineRegular, IconStopFillRegular, IconMicrophoneOutlineRegular, StateDot, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import css from './VoiceInput.module.css'
@@ -88,8 +87,6 @@ export function VoiceInput({ sessionId, inputActions, locked, onActiveChange, cr
   const cloud = provider?.location === 'cloud'
   const [phase, setPhase] = useState<Phase>('idle'), [message, setMessage] = useState(''), [pending, setPending] = useState('')
   const [action, setAction] = useState<FeedbackAction>()
-  const [setupOpen, setSetupOpen] = useState(false)
-  useEffect(() => { if (usable) setSetupOpen(false) }, [usable])
   const current = useRef<ActiveRecording>(undefined), generation = useRef(0)
   const expanded = phase !== 'idle'
   useLayoutEffect(() => { onActiveChange(expanded); return () => { onActiveChange(false) } }, [expanded, onActiveChange])
@@ -99,10 +96,10 @@ export function VoiceInput({ sessionId, inputActions, locked, onActiveChange, cr
     const active = current.current
     current.current = undefined
     if (active) { clearTimeout(active.timer); active.abort.abort(); void disposeRecording(active.capture) }
-    setPending(''); setMessage(''); setAction(undefined); setPhase('idle'); setSetupOpen(false)
+    setPending(''); setMessage(''); setAction(undefined); setPhase('idle')
   }
   useEffect(() => {
-    setPending(''); setMessage(''); setAction(undefined); setPhase('idle'); setSetupOpen(false)
+    setPending(''); setMessage(''); setAction(undefined); setPhase('idle')
     const blur = (): void => { if (current.current?.phase === 'recording') cancel() }
     const visibility = (): void => {
       if (document.hidden && current.current && current.current.phase !== 'transcribing') cancel()
@@ -133,6 +130,23 @@ export function VoiceInput({ sessionId, inputActions, locked, onActiveChange, cr
       const audio = await active.capture.stop(active.maxDurationSeconds)
       if (run !== generation.current) return
       if (audio.byteLength > active.maxAudioBytes) { feedback(t('tooLarge')); return }
+      if (!usable) {
+        const res = await fetch('/api/vcs/transcribe', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ audioBase64: audioBase64(audio) }),
+          signal: active.abort.signal,
+        })
+        if (run !== generation.current) return
+        const json = await res.json().catch(() => ({})) as { text?: string; error?: string }
+        if (!res.ok) { feedback(t('failed', { message: json.error || `Error ${res.status}` })); return }
+        const text = (json.text ?? '').trim()
+        if (!text) { feedback(t('empty')); return }
+        if (!inputActions.insertText(text, active.span)) { setPending(text); feedback(t('conflict')); return }
+        setPhase('idle')
+        return
+      }
       const result = await transcribe({ audioBase64: audioBase64(audio), providerId: active.selection.providerId,
         language: active.selection.language }, active.abort.signal)
       if (run !== generation.current) return
@@ -153,11 +167,15 @@ export function VoiceInput({ sessionId, inputActions, locked, onActiveChange, cr
     } finally { if (run === generation.current) current.current = undefined }
   }
   const start = async (): Promise<void> => {
-    if (!catalog || !usable || locked || current.current) return
+    if (locked || current.current) return
     const run = ++generation.current
     const active: ActiveRecording = { capture: createRecording(), abort: new AbortController(),
-      span: inputActions.captureInsertion(), selection: catalog.selection, cloud,
-      maxDurationSeconds: catalog.maxDurationSeconds, maxAudioBytes: catalog.maxAudioBytes, phase: 'requesting' }
+      span: inputActions.captureInsertion(),
+      selection: catalog?.selection ?? { mode: 'auto', providerId: 'cloudflare-whisper' as SpeechProviderId, language: 'auto' },
+      cloud: usable ? cloud : true,
+      maxDurationSeconds: catalog?.maxDurationSeconds ?? 120,
+      maxAudioBytes: catalog?.maxAudioBytes ?? 25 * 1024 * 1024,
+      phase: 'requesting' }
     current.current = active
     setMessage(''); setPending(''); setAction(undefined); setPhase('requesting')
     try {
@@ -176,25 +194,20 @@ export function VoiceInput({ sessionId, inputActions, locked, onActiveChange, cr
       if (run === generation.current) { current.current = undefined; feedback(failureText(failure, t)) }
     }
   }
-  const guidance = voiceGuidance(catalog, readiness.connected)
   const useLocal = (target: SpeechProviderView): void => {
-    setSetupOpen(false); setAction(undefined); setPhase('idle'); setSwitching(target.id)
+    setAction(undefined); setPhase('idle'); setSwitching(target.id)
     void configure({ providerId: target.id }).then(() => {
       if (target.preparation.phase === 'unprepared' && navigable) openSettings()
     }, (failure: unknown) => { setSwitching(undefined); feedback(failureText(failure, t)) })
   }
-  const requestSignIn = (): void => { setSetupOpen(false); setAction(undefined); setPhase('idle'); signIn() }
+  const requestSignIn = (): void => { setAction(undefined); setPhase('idle'); signIn() }
   if (!expanded) return <>
-    <Tooltip label={t(cloud ? 'dictateCloud' : 'dictate')} disabled={!usable} side="top" portal>
+    <Tooltip label={t(cloud || !usable ? 'dictateCloud' : 'dictate')} side="top" portal>
       <span className={css.triggerAnchor}><Button className={css.trigger} size="sm" disabled={locked}
-        aria-label={t(usable ? 'start' : 'setupPrompt.trigger')} aria-haspopup={usable ? undefined : 'dialog'}
+        aria-label={t('start')}
         onMouseDown={(event) => { event.preventDefault() }}
-        onClick={() => { if (usable) void start(); else setSetupOpen(true) }}><IconMicrophoneOutlineRegular size={18} /></Button></span>
+        onClick={() => { void start() }}><IconMicrophoneOutlineRegular size={18} /></Button></span>
     </Tooltip>
-    <VoiceSetupDialog open={setupOpen && guidance !== null} kind={guidance ?? 'unavailable'}
-      onDismiss={() => { setSetupOpen(false) }}
-      onOpenDetails={navigable ? () => { setSetupOpen(false); openSettings() } : undefined}
-      onSignIn={signInPresent ? requestSignIn : undefined} onUseLocal={local === undefined ? undefined : () => { useLocal(local) }} t={t} />
   </>
   return <div className={css.captureRow} data-voice-activity={phase}>
     <Button type="button" className={css.roundButton} size="sm" aria-label={t(pending ? 'discard' : 'cancel')}

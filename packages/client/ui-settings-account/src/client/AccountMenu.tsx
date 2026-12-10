@@ -195,6 +195,20 @@ function WindowsIcon() {
   )
 }
 
+function PhoneIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="6" y="2" width="12" height="20" rx="2.5" />
+      <line x1="12" y1="18" x2="12.01" y2="18" />
+    </svg>
+  )
+}
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
+}
+
 /**
  * Render the sidebar account menu and User Profile modal.
  * @param props - sidebar geometry, settings navigation and account operations.
@@ -210,6 +224,20 @@ export function AccountMenu({
   const [downloadOpen, setDownloadOpen] = useState(false)
   const [downloadingPlatform, setDownloadingPlatform] = useState<'mac' | 'win' | null>(null)
   const [downloadError, setDownloadError] = useState<string | null>(null)
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null)
+  const [mobileHint, setMobileHint] = useState<string | null>(null)
+
+  useEffect(() => {
+    if ('serviceWorker' in navigator) {
+      void navigator.serviceWorker.register('/sw.js').catch(() => {})
+    }
+    const onBeforeInstall = (e: Event): void => {
+      e.preventDefault()
+      setInstallPrompt(e as BeforeInstallPromptEvent)
+    }
+    window.addEventListener('beforeinstallprompt', onBeforeInstall)
+    return () => { window.removeEventListener('beforeinstallprompt', onBeforeInstall) }
+  }, [])
   const [draftName, setDraftName] = useState('')
   const [draftUsername, setDraftUsername] = useState('')
   const [draftAbout, setDraftAbout] = useState('')
@@ -614,6 +642,49 @@ export function AccountMenu({
               <div style={{ fontSize: 11, color: '#A39582' }}>Windows · .exe / .zip</div>
             </button>
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              setDownloadError(null)
+              if (installPrompt) {
+                void installPrompt.prompt().then(async () => {
+                  const choice = await installPrompt.userChoice
+                  if (choice.outcome === 'accepted') setDownloadOpen(false)
+                  setInstallPrompt(null)
+                }).catch(() => {})
+                return
+              }
+              const ua = navigator.userAgent.toLowerCase()
+              const isIos = /iphone|ipad|ipod/.test(ua)
+              setMobileHint(
+                isIos
+                  ? 'iPhone / iPad: Tap the Share icon (↑) in Safari, then choose "Add to Home Screen".'
+                  : 'Android / Mobile: Open your browser menu (⋮) and tap "Install app" or "Add to Home screen".',
+              )
+            }}
+            style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+              padding: '13px 16px', borderRadius: 12, cursor: 'pointer', width: '100%',
+              background: 'rgba(255, 255, 255, 0.04)', border: '1px solid rgba(255, 255, 255, 0.14)',
+              color: '#F2E9D8', textAlign: 'left',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <PhoneIcon />
+              <div>
+                <div style={{ fontSize: 13.5, fontWeight: 600 }}>Install on Phone</div>
+                <div style={{ fontSize: 11, color: '#A39582' }}>Android &amp; iOS · Standalone App</div>
+              </div>
+            </div>
+            <span style={{ fontSize: 11.5, fontWeight: 600, color: '#C8A25A' }}>
+              {installPrompt ? 'Install now' : 'How to install'}
+            </span>
+          </button>
+          {mobileHint && (
+            <div style={{ fontSize: 12, color: '#F2E9D8', background: 'rgba(200, 162, 90, 0.12)', border: '1px solid rgba(200, 162, 90, 0.3)', padding: '9px 11px', borderRadius: 8, lineHeight: 1.45 }}>
+              {mobileHint}
+            </div>
+          )}
           <div style={{ fontSize: 11, color: '#8C7F6E', lineHeight: 1.4 }}>
             macOS: Drag <strong style={{ color: '#D4B06A' }}>Harpy AI.app</strong> to Applications. If Gatekeeper blocks first launch, open <strong style={{ color: '#D4B06A' }}>System Settings → Privacy &amp; Security → Open Anyway</strong>.
           </div>
