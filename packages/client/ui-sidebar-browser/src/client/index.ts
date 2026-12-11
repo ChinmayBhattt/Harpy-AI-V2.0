@@ -102,4 +102,20 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab.title', key: BROWSER_ID, store,
   }, BrowserTitle)), 'ui-sidebar-browser.title')
+
+  ctx.effect(() => {
+    if (typeof EventSource === 'undefined') return () => {}
+    const es = new EventSource('/api/vcs/browser/stream')
+    es.addEventListener('open', (ev) => {
+      try {
+        const data = JSON.parse((ev as MessageEvent<string>).data) as { url?: string }
+        if (data.url) {
+          ctx.sidebarRight.openTab('browser', { params: { url: data.url } })
+        }
+      } catch {
+        // ignore malformed event
+      }
+    })
+    return () => { es.close() }
+  }, 'ui-sidebar-browser.live-open')
 }

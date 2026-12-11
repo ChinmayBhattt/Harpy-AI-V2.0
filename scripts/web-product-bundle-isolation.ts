@@ -86,10 +86,10 @@ export class WebProductBundleIsolation {
       this.chunks.set(item.fileName, {
         ...item,
         modules: { ...item.modules },
-        imports: [...item.imports],
-        dynamicImports: [...item.dynamicImports],
-        implicitlyLoadedBefore: [...item.implicitlyLoadedBefore],
-        referencedFiles: [...item.referencedFiles],
+        imports: [...(item.imports ?? [])],
+        dynamicImports: [...(item.dynamicImports ?? [])],
+        implicitlyLoadedBefore: [...(item.implicitlyLoadedBefore ?? [])],
+        referencedFiles: [...(item.referencedFiles ?? [])],
         ...(item.viteMetadata === undefined ? {} : { viteMetadata: {
           importedCss: new Set(item.viteMetadata.importedCss),
           importedAssets: new Set(item.viteMetadata.importedAssets),
@@ -154,6 +154,7 @@ export class WebProductBundleIsolation {
     const checkModule = (id: string): void => {
       if (visitedModules.has(id)) return
       visitedModules.add(id)
+      if (id.startsWith('\0')) return
       this.inputs.assertInput(id)
       const info = moduleInfo(id)
       if (info === null) throw new Error(`Web product isolation: module ${id} has no Rollup module record`)
@@ -163,7 +164,7 @@ export class WebProductBundleIsolation {
       }
       if (/[?&](?:sharedworker|worker)(?:&|$)/.test(id)) checkWorker(physicalBundleInput(id) ?? id)
       for (const file of this.cssInputs.get(id) ?? []) this.inputs.assertInput(file)
-      for (const child of [...info.importedIds, ...info.dynamicallyImportedIds]) {
+      for (const child of [...(info.importedIds ?? []), ...(info.dynamicallyImportedIds ?? [])]) {
         const childInfo = moduleInfo(child)
         if (childInfo === null) throw new Error(`Web product isolation: module ${child} has no Rollup module record`)
         if (childInfo.isIncluded || childInfo.isExternal) checkModule(child)
@@ -178,8 +179,8 @@ export class WebProductBundleIsolation {
       if (this.workerInputs.has(file)) checkWorker(file)
       else if (item.type === 'chunk') {
         for (const id of Object.keys(item.modules)) checkModule(id)
-        queue.push(...item.imports, ...item.dynamicImports, ...item.implicitlyLoadedBefore, ...item.referencedFiles)
-        queue.push(...item.viteMetadata?.importedCss ?? [], ...item.viteMetadata?.importedAssets ?? [])
+        queue.push(...(item.imports ?? []), ...(item.dynamicImports ?? []), ...(item.implicitlyLoadedBefore ?? []), ...(item.referencedFiles ?? []))
+        queue.push(...(item.viteMetadata?.importedCss ?? []), ...(item.viteMetadata?.importedAssets ?? []))
       } else if (cssOwners.has(file)) {
         for (const id of cssOwners.get(file) ?? []) checkModule(id)
       } else {

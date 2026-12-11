@@ -7,6 +7,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
+import { registerBrowserOpen } from './browser-open.ts'
 import { registerDesktopDownloadRoutes } from './desktop-download.ts'
 import { registerDocGen } from './doc-gen.ts'
 import { registerDocRead } from './doc-read.ts'
@@ -80,4 +81,5 @@ export function apply(ctx: Context, config: VcsConfig = {}): void {
   registerImageGen(ctx)
   registerDocGen(ctx)
   registerDocRead(ctx)
+  registerBrowserOpen(ctx)
 }
