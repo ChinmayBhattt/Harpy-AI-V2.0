@@ -4,7 +4,7 @@
  */
 
 import { randomBytes } from 'node:crypto'
-import { lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { userInfo } from 'node:os'
 import { basename, extname, join, relative, resolve } from 'node:path'
@@ -172,16 +172,164 @@ async function detectProjectKind(projectDir: string): Promise<'web' | 'app' | 'p
   return 'project'
 }
 
+async function listExplorerDir(projectRoot: string, relDir: string): Promise<Array<{ name: string; path: string; type: 'dir' | 'file'; ext: string; size: number }>> {
+  const cleanDir = relDir.replace(/^\/+/, '').replace(/\/+$/, '')
+  const targetDir = cleanDir ? resolve(projectRoot, cleanDir) : resolve(projectRoot)
+  if (relative(resolve(projectRoot), targetDir).startsWith('..')) return []
+  let entries: import('node:fs').Dirent[] = []
+  try {
+    entries = await readdir(targetDir, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const filtered = entries
+    .filter(e => e.name !== 'node_modules' && e.name !== '.git' && !e.name.startsWith('.DS_Store'))
+    .sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name))
+    .slice(0, 200)
+
+  const results: Array<{ name: string; path: string; type: 'dir' | 'file'; ext: string; size: number }> = []
+  for (const entry of filtered) {
+    const relPath = cleanDir ? `${cleanDir}/${entry.name}` : entry.name
+    const isDir = entry.isDirectory()
+    let size = 0
+    if (!isDir) {
+      try {
+        const st = await stat(join(targetDir, entry.name))
+        size = st.size
+      } catch {
+        size = 0
+      }
+    }
+    results.push({
+      name: entry.name,
+      path: relPath,
+      type: isDir ? 'dir' : 'file',
+      ext: isDir ? 'dir' : (extname(entry.name).slice(1).toLowerCase() || 'txt'),
+      size,
+    })
+  }
+  return results
+}
+
+function detectLanguageLabel(filePath: string): string {
+  const ext = extname(filePath).toLowerCase()
+  const map: Record<string, string> = {
+    '.ts': 'TypeScript',
+    '.tsx': 'TSX',
+    '.js': 'JavaScript',
+    '.jsx': 'JSX',
+    '.mjs': 'JavaScript',
+    '.cjs': 'JavaScript',
+    '.json': 'JSON',
+    '.md': 'Markdown',
+    '.html': 'HTML',
+    '.css': 'CSS',
+    '.scss': 'SCSS',
+    '.yml': 'YAML',
+    '.yaml': 'YAML',
+    '.py': 'Python',
+    '.sh': 'Shell',
+    '.svg': 'SVG',
+    '.txt': 'Text',
+  }
+  return map[ext] ?? (ext ? ext.slice(1).toUpperCase() : 'Text')
+}
+
+async function pickDefaultCodeFile(projectRoot: string): Promise<string | undefined> {
+  const candidates = [
+    'src/app/page.tsx',
+    'src/App.tsx',
+    'src/index.ts',
+    'src/index.tsx',
+    'index.html',
+    'package.json',
+    'README.md',
+  ]
+  for (const c of candidates) {
+    if (await existsFile(join(projectRoot, c))) return c
+  }
+  const rootEntries = await listExplorerDir(projectRoot, '')
+  const firstFile = rootEntries.find(e => e.type === 'file')
+  return firstFile?.path
+}
+
 async function serveProjectStaticOrExplorer(
   project: SavedProject,
   subPath: string,
+  url: URL,
   res: ServerResponse,
 ): Promise<void> {
+  const reqFile = url.searchParams.get('file')
+  const reqDir = url.searchParams.get('dir')
+  const isJson = url.searchParams.get('json') === '1'
+  const isRaw = url.searchParams.get('raw') === '1'
+  const projectRoot = resolve(project.path)
+
+  // JSON directory listing for interactive sidebar tree
+  if (isJson && reqDir !== null) {
+    const entries = await listExplorerDir(projectRoot, reqDir)
+    sendJson(res, 200, { dir: reqDir, entries })
+    return
+  }
+
+  // Raw file serving (for image preview / download)
+  if (isRaw && reqFile) {
+    const target = resolve(projectRoot, reqFile)
+    if (!relative(projectRoot, target).startsWith('..') && await existsFile(target)) {
+      const ext = extname(target).toLowerCase()
+      const mime = MIME_TYPES[ext] ?? 'application/octet-stream'
+      const data = await readFile(target)
+      const headers: Record<string, string> = { 'Content-Type': mime, 'Cache-Control': 'no-store' }
+      if (url.searchParams.get('download') === '1') {
+        headers['Content-Disposition'] = `attachment; filename="${basename(target)}"`
+      }
+      res.writeHead(200, headers)
+      res.end(data)
+      return
+    }
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
+    res.end('File not found.')
+    return
+  }
+
+  // JSON file content for code viewer
+  if (isJson && reqFile) {
+    const target = resolve(projectRoot, reqFile)
+    if (relative(projectRoot, target).startsWith('..') || !await existsFile(target)) {
+      sendJson(res, 404, { error: 'File not found' })
+      return
+    }
+    const ext = extname(target).toLowerCase()
+    const st = await stat(target)
+    if (['.png', '.jpg', '.jpeg', '.webp', '.gif', '.ico'].includes(ext)) {
+      sendJson(res, 200, { kind: 'image', path: reqFile, size: st.size, language: ext.slice(1).toUpperCase() })
+      return
+    }
+    if (['.pdf', '.zip', '.dmg', '.exe', '.woff', '.woff2', '.ttf', '.eot'].includes(ext)) {
+      sendJson(res, 200, { kind: 'binary', path: reqFile, size: st.size, language: ext.slice(1).toUpperCase() })
+      return
+    }
+    const maxBytes = 512 * 1024
+    const buf = await readFile(target)
+    const truncated = buf.length > maxBytes
+    const content = (truncated ? buf.subarray(0, maxBytes) : buf).toString('utf8')
+    sendJson(res, 200, {
+      kind: 'text',
+      path: reqFile,
+      size: st.size,
+      language: detectLanguageLabel(reqFile),
+      lines: content.split('\n').length,
+      truncated,
+      content,
+    })
+    return
+  }
+
   const serveRoot = await detectProjectRoot(project.path)
   const cleanRel = subPath.replace(/^\/+/, '').split('?')[0] ?? ''
   const candidatePath = cleanRel ? resolve(serveRoot, cleanRel) : resolve(serveRoot, 'index.html')
 
-  if (candidatePath.startsWith(serveRoot) && await existsFile(candidatePath)) {
+  if (url.searchParams.get('view') !== 'code' && candidatePath.startsWith(serveRoot) && await existsFile(candidatePath)) {
     const ext = extname(candidatePath).toLowerCase()
     const mime = MIME_TYPES[ext] ?? 'application/octet-stream'
     const data = await readFile(candidatePath)
@@ -190,55 +338,325 @@ async function serveProjectStaticOrExplorer(
     return
   }
 
-  // Fallback: render a clean Live Project Explorer page listing project files
-  let entries: import('node:fs').Dirent[] = []
-  try {
-    entries = await readdir(project.path, { withFileTypes: true })
-  } catch {
-    entries = []
+  // Workspace-style Code Explorer
+  const rootEntries = await listExplorerDir(projectRoot, '')
+  const initialFile = reqFile || await pickDefaultCodeFile(projectRoot) || ''
+  let initialPayload: Record<string, unknown> | null = null
+  if (initialFile) {
+    const target = resolve(projectRoot, initialFile)
+    if (!relative(projectRoot, target).startsWith('..') && await existsFile(target)) {
+      const ext = extname(target).toLowerCase()
+      const st = await stat(target)
+      if (['.png', '.jpg', '.jpeg', '.webp', '.gif', '.ico'].includes(ext)) {
+        initialPayload = { kind: 'image', path: initialFile, size: st.size, language: ext.slice(1).toUpperCase() }
+      } else {
+        const buf = await readFile(target)
+        const maxBytes = 512 * 1024
+        const truncated = buf.length > maxBytes
+        const content = (truncated ? buf.subarray(0, maxBytes) : buf).toString('utf8')
+        initialPayload = {
+          kind: 'text',
+          path: initialFile,
+          size: st.size,
+          language: detectLanguageLabel(initialFile),
+          lines: content.split('\n').length,
+          truncated,
+          content,
+        }
+      }
+    }
   }
-  const visible = entries
-    .filter(e => !e.name.startsWith('.') && e.name !== 'node_modules')
-    .sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name))
-    .slice(0, 80)
 
-  const rowsHtml = visible.map((entry) => {
-    const label = entry.isDirectory() ? `${entry.name}/` : entry.name
-    const badge = entry.isDirectory() ? 'DIR' : (extname(entry.name).slice(1).toUpperCase() || 'FILE')
-    return `<div class="row"><span class="badge">${escapeHtml(badge)}</span><span class="name">${escapeHtml(label)}</span></div>`
-  }).join('')
+  const bootstrapJson = JSON.stringify({
+    projectName: project.name,
+    projectPath: project.path,
+    projectKind: project.kind,
+    rootEntries,
+    initialFile: initialPayload,
+  }).replaceAll('<', '\\u003c')
 
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${escapeHtml(project.name)} — Harpy AI Live Project</title>
+  <title>${escapeHtml(project.name)} — Harpy AI Workspace</title>
   <style>
+    :root {
+      --bg: #0f0e0d;
+      --panel: #161412;
+      --panel-2: #1c1917;
+      --border: rgba(242, 233, 216, 0.09);
+      --text: #f2e9d8;
+      --muted: rgba(242, 233, 216, 0.56);
+      --accent: #d4a574;
+      --accent-soft: rgba(212, 165, 116, 0.14);
+    }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #121010; color: #f2e9d8; padding: 32px 20px; }
-    .wrap { max-width: 820px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
-    .card { padding: 20px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.1); background: rgba(255,255,255,0.03); }
-    h1 { margin: 0 0 6px; font-size: 22px; font-weight: 600; }
-    .meta { font-size: 13px; color: rgba(242,233,216,0.65); }
-    .list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
-    .row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,0.025); border: 1px solid rgba(255,255,255,0.06); }
-    .badge { font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 5px; background: rgba(212,165,116,0.18); color: #e2b98b; }
-    .name { font-size: 13px; font-family: ui-monospace, monospace; }
+    html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; }
+    .app { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border); flex-shrink: 0;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .title { font-size: 14px; font-weight: 600; white-space: nowrap; }
+    .pill { font-size: 10px; font-weight: 600; text-transform: uppercase; padding: 2px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); letter-spacing: 0.04em; }
+    .path-sub { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, monospace; }
+    .actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .btn {
+      appearance: none; border: 1px solid var(--border); background: rgba(255,255,255,0.04); color: var(--text);
+      font-size: 12px; padding: 6px 11px; border-radius: 7px; cursor: pointer; font-weight: 500;
+    }
+    .btn:hover { background: rgba(255,255,255,0.08); }
+    .btn.primary { background: var(--accent-soft); border-color: rgba(212,165,116,0.35); color: var(--accent); }
+    .workspace { display: flex; flex: 1; min-height: 0; }
+    .sidebar {
+      width: 280px; min-width: 220px; max-width: 380px; background: var(--panel);
+      border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0;
+    }
+    .sidebar-head { padding: 10px 12px; border-bottom: 1px solid var(--border); }
+    .search {
+      width: 100%; padding: 6px 10px; border-radius: 7px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text); font-size: 12px; outline: none;
+    }
+    .search:focus { border-color: rgba(212,165,116,0.5); }
+    .tree { flex: 1; overflow: auto; padding: 8px 6px; font-size: 12.5px; }
+    .tree-item {
+      display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px;
+      cursor: pointer; user-select: none; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .tree-item:hover { background: rgba(255,255,255,0.05); }
+    .tree-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+    .caret { width: 12px; display: inline-flex; justify-content: center; color: var(--muted); font-size: 10px; flex-shrink: 0; }
+    .ext-tag {
+      font-size: 9.5px; font-weight: 600; padding: 1px 5px; border-radius: 4px;
+      background: rgba(255,255,255,0.06); color: var(--muted); font-family: ui-monospace, monospace; flex-shrink: 0;
+    }
+    .editor { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+    .editor-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 8px 16px; background: var(--panel-2); border-bottom: 1px solid var(--border); font-size: 12px;
+    }
+    .file-crumb { font-family: ui-monospace, monospace; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .file-meta { display: flex; align-items: center; gap: 10px; color: var(--muted); flex-shrink: 0; }
+    .code-scroll { flex: 1; overflow: auto; padding: 12px 0; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12.5px; line-height: 1.55; }
+    .code-table { width: 100%; border-collapse: collapse; }
+    .ln {
+      width: 52px; padding: 0 14px 0 12px; text-align: right; color: rgba(242,233,216,0.3);
+      user-select: none; vertical-align: top; font-variant-numeric: tabular-nums;
+    }
+    .lc { padding: 0 18px 0 6px; white-space: pre; tab-size: 2; color: #ece3d5; }
+    .tr:hover .lc, .tr:hover .ln { background: rgba(255,255,255,0.025); }
+    .empty { padding: 48px 24px; text-align: center; color: var(--muted); font-size: 13px; }
+    .img-wrap { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px; overflow: auto; }
+    .img-wrap img { max-width: 100%; max-height: 100%; border-radius: 10px; border: 1px solid var(--border); }
+    @media (max-width: 760px) {
+      .workspace { flex-direction: column; }
+      .sidebar { width: 100%; max-width: none; height: 220px; border-right: none; border-bottom: 1px solid var(--border); }
+    }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <div class="card">
-      <h1>${escapeHtml(project.name)}</h1>
-      <div class="meta">Shared via Harpy AI Live Link · ${escapeHtml(project.path)}</div>
-      ${project.description ? `<p style="margin:10px 0 0;font-size:13px;">${escapeHtml(project.description)}</p>` : ''}
-    </div>
-    <div class="card">
-      <div class="meta">Project files</div>
-      <div class="list">${rowsHtml || '<div class="meta">No files found in project directory.</div>'}</div>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="title" id="projName"></span>
+        <span class="pill" id="projKind"></span>
+        <span class="path-sub" id="projPath"></span>
+      </div>
+      <div class="actions">
+        <button class="btn" id="copyBtn" type="button">Copy code</button>
+        <a class="btn primary" id="downloadBtn" href="#" download>Download file</a>
+      </div>
+    </header>
+    <div class="workspace">
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <input class="search" id="treeSearch" type="search" placeholder="Filter files..." />
+        </div>
+        <div class="tree" id="tree"></div>
+      </aside>
+      <main class="editor">
+        <div class="editor-head">
+          <div class="file-crumb" id="fileCrumb">Select a file from the explorer</div>
+          <div class="file-meta" id="fileMeta"></div>
+        </div>
+        <div class="code-scroll" id="codeView"></div>
+      </main>
     </div>
   </div>
+  <script>
+    const BOOT = ${bootstrapJson};
+    const expandedDirs = new Set();
+    const dirCache = new Map([['', BOOT.rootEntries]]);
+    let activeFile = BOOT.initialFile?.path || '';
+    let activeText = BOOT.initialFile?.content || '';
+    let filterText = '';
+
+    document.getElementById('projName').textContent = BOOT.projectName;
+    document.getElementById('projKind').textContent = BOOT.projectKind;
+    document.getElementById('projPath').textContent = BOOT.projectPath;
+
+    function baseQuery(params) {
+      const u = new URL(window.location.href);
+      for (const [k, v] of Object.entries(params)) {
+        if (v === null) u.searchParams.delete(k);
+        else u.searchParams.set(k, v);
+      }
+      return u.toString();
+    }
+
+    async function loadDir(dirPath) {
+      if (dirCache.has(dirPath)) return dirCache.get(dirPath);
+      const res = await fetch(baseQuery({ dir: dirPath, json: '1', file: null, raw: null }));
+      const data = await res.json();
+      const entries = Array.isArray(data.entries) ? data.entries : [];
+      dirCache.set(dirPath, entries);
+      return entries;
+    }
+
+    function renderTreeList(entries, depth, container) {
+      for (const entry of entries) {
+        if (filterText && entry.type === 'file' && !entry.path.toLowerCase().includes(filterText)) {
+          continue;
+        }
+        const row = document.createElement('div');
+        row.className = 'tree-item' + (entry.path === activeFile ? ' active' : '');
+        row.style.paddingLeft = (8 + depth * 14) + 'px';
+
+        const caret = document.createElement('span');
+        caret.className = 'caret';
+        if (entry.type === 'dir') {
+          caret.textContent = expandedDirs.has(entry.path) ? '▾' : '▸';
+        }
+        row.appendChild(caret);
+
+        const badge = document.createElement('span');
+        badge.className = 'ext-tag';
+        badge.textContent = entry.type === 'dir' ? 'DIR' : entry.ext.toUpperCase();
+        row.appendChild(badge);
+
+        const label = document.createElement('span');
+        label.textContent = entry.type === 'dir' ? entry.name + '/' : entry.name;
+        row.appendChild(label);
+
+        row.addEventListener('click', async () => {
+          if (entry.type === 'dir') {
+            if (expandedDirs.has(entry.path)) {
+              expandedDirs.delete(entry.path);
+            } else {
+              expandedDirs.add(entry.path);
+              await loadDir(entry.path);
+            }
+            renderTree();
+          } else {
+            await openFile(entry.path);
+          }
+        });
+        container.appendChild(row);
+
+        if (entry.type === 'dir' && expandedDirs.has(entry.path)) {
+          const children = dirCache.get(entry.path) || [];
+          renderTreeList(children, depth + 1, container);
+        }
+      }
+    }
+
+    function renderTree() {
+      const treeEl = document.getElementById('tree');
+      treeEl.innerHTML = '';
+      renderTreeList(dirCache.get('') || [], 0, treeEl);
+    }
+
+    function formatBytes(bytes) {
+      if (!bytes) return '0 B';
+      if (bytes < 1024) return bytes + ' B';
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+      return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+
+    function renderFile(payload) {
+      const crumb = document.getElementById('fileCrumb');
+      const meta = document.getElementById('fileMeta');
+      const view = document.getElementById('codeView');
+      const dl = document.getElementById('downloadBtn');
+
+      if (!payload) {
+        crumb.textContent = 'Select a file from the explorer';
+        meta.textContent = '';
+        view.innerHTML = '<div class="empty">Click any file in the left explorer to view its code.</div>';
+        return;
+      }
+
+      activeFile = payload.path;
+      activeText = payload.content || '';
+      crumb.textContent = payload.path;
+      dl.href = baseQuery({ raw: '1', file: payload.path, download: '1', json: null, dir: null });
+
+      if (payload.kind === 'image') {
+        meta.textContent = payload.language + ' · ' + formatBytes(payload.size);
+        const src = baseQuery({ raw: '1', file: payload.path, json: null, dir: null, download: null });
+        view.innerHTML = '<div class="img-wrap"><img src="' + src + '" alt="" /></div>';
+        renderTree();
+        return;
+      }
+
+      if (payload.kind === 'binary') {
+        meta.textContent = payload.language + ' · ' + formatBytes(payload.size);
+        view.innerHTML = '<div class="empty">Binary file (' + formatBytes(payload.size) + '). Use Download file to open locally.</div>';
+        renderTree();
+        return;
+      }
+
+      meta.textContent = payload.language + ' · ' + payload.lines + ' lines · ' + formatBytes(payload.size);
+      const table = document.createElement('table');
+      table.className = 'code-table';
+      const lines = activeText.split('\\n');
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < lines.length; i++) {
+        const tr = document.createElement('tr');
+        tr.className = 'tr';
+        const tdNum = document.createElement('td');
+        tdNum.className = 'ln';
+        tdNum.textContent = String(i + 1);
+        const tdCode = document.createElement('td');
+        tdCode.className = 'lc';
+        tdCode.textContent = lines[i] || ' ';
+        tr.appendChild(tdNum);
+        tr.appendChild(tdCode);
+        frag.appendChild(tr);
+      }
+      table.appendChild(frag);
+      view.innerHTML = '';
+      view.appendChild(table);
+      renderTree();
+    }
+
+    async function openFile(filePath) {
+      const nextUrl = baseQuery({ file: filePath, json: null, dir: null, raw: null, download: null });
+      window.history.replaceState(null, '', nextUrl);
+      const res = await fetch(baseQuery({ file: filePath, json: '1', dir: null, raw: null, download: null }));
+      const payload = await res.json();
+      renderFile(payload);
+    }
+
+    document.getElementById('treeSearch').addEventListener('input', (e) => {
+      filterText = (e.target.value || '').trim().toLowerCase();
+      renderTree();
+    });
+
+    document.getElementById('copyBtn').addEventListener('click', async () => {
+      if (!activeText) return;
+      await navigator.clipboard.writeText(activeText);
+      const btn = document.getElementById('copyBtn');
+      btn.textContent = 'Copied!';
+      setTimeout(() => { btn.textContent = 'Copy code'; }, 1400);
+    });
+
+    renderTree();
+    renderFile(BOOT.initialFile);
+  </script>
 </body>
 </html>`
 
@@ -388,7 +806,7 @@ export function registerProjectsAndLibraryRoutes(ctx: Context): void {
         const subPath = url.pathname.startsWith(link.urlPath)
           ? url.pathname.slice(link.urlPath.length)
           : ''
-        await serveProjectStaticOrExplorer(current, subPath, response)
+        await serveProjectStaticOrExplorer(current, subPath, url, response)
       },
     })
     liveRouteDisposers.set(projectId, dispose)
@@ -634,7 +1052,7 @@ export function registerProjectsAndLibraryRoutes(ctx: Context): void {
       res.end('Project not found.')
       return
     }
-    await serveProjectStaticOrExplorer(project, subParts.join('/'), res)
+    await serveProjectStaticOrExplorer(project, subParts.join('/'), url, res)
   })
 
   // ── Library ──────────────────────────────────────────────────────────────
