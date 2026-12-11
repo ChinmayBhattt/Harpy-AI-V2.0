@@ -64,9 +64,13 @@ interface OpenAiToolCallDelta {
   }
 }
 
+type OpenAiContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } }
+
 interface OpenAiMessage {
   role: 'system' | 'user' | 'assistant' | 'tool'
-  content: string | null
+  content: string | OpenAiContentPart[] | null
   tool_call_id?: string
   tool_calls?: {
     id: string
@@ -75,13 +79,21 @@ interface OpenAiMessage {
   }[]
 }
 
+export interface CloudflareAttachmentReader {
+  readImageRequest(
+    ref: Extract<ContentBlock, { type: 'image' }>['attachment'],
+    target: { width: number; height: number; maxImageBytes: number; imageTargetBytes: number },
+    signal?: AbortSignal,
+  ): Promise<{ data: Uint8Array; mediaType: string }>
+}
+
 function textFromBlocks(blocks: readonly ContentBlock[]): string {
   const parts: string[] = []
   for (const block of blocks) {
     if (block.type === 'text') {
       parts.push(block.text)
     } else if (block.type === 'image') {
-      parts.push('[image attachment]')
+      parts.push(block.attachment.name ? `[image: ${block.attachment.name}]` : '[image attachment]')
     } else if (block.type === 'file') {
       parts.push(`[file: ${block.attachment.name}]`)
     }
@@ -89,7 +101,55 @@ function textFromBlocks(blocks: readonly ContentBlock[]): string {
   return parts.join('\n')
 }
 
-function serializeMessages(system: string | undefined, messages: readonly RequestMessage[]): OpenAiMessage[] {
+async function serializeUserContent(
+  blocks: readonly ContentBlock[],
+  attachments: CloudflareAttachmentReader | undefined,
+  signal: AbortSignal | undefined,
+): Promise<string | OpenAiContentPart[]> {
+  const hasImage = blocks.some(b => b.type === 'image' && b.offloaded !== true)
+  if (!hasImage || !attachments) {
+    return textFromBlocks(blocks)
+  }
+
+  const parts: OpenAiContentPart[] = []
+  for (const block of blocks) {
+    if (block.type === 'text') {
+      if (block.text.length > 0) parts.push({ type: 'text', text: block.text })
+    } else if (block.type === 'image') {
+      if (block.offloaded === true) {
+        parts.push({ type: 'text', text: block.attachment.name ? `[image offloaded: ${block.attachment.name}]` : '[image offloaded]' })
+        continue
+      }
+      try {
+        const version = await attachments.readImageRequest(
+          block.attachment,
+          {
+            width: Math.min(block.attachment.width || 2048, 2048),
+            height: Math.min(block.attachment.height || 2048, 2048),
+            maxImageBytes: 4 * 1024 * 1024,
+            imageTargetBytes: 2 * 1024 * 1024,
+          },
+          signal,
+        )
+        const dataUrl = `data:${version.mediaType};base64,${Buffer.from(version.data).toString('base64')}`
+        parts.push({ type: 'image_url', image_url: { url: dataUrl } })
+      } catch {
+        parts.push({ type: 'text', text: block.attachment.name ? `[image: ${block.attachment.name}]` : '[image attachment]' })
+      }
+    } else if (block.type === 'file') {
+      parts.push({ type: 'text', text: `[file: ${block.attachment.name}]` })
+    }
+  }
+
+  return parts.length > 0 ? parts : textFromBlocks(blocks)
+}
+
+async function serializeMessages(
+  system: string | undefined,
+  messages: readonly RequestMessage[],
+  attachments: CloudflareAttachmentReader | undefined,
+  signal: AbortSignal | undefined,
+): Promise<OpenAiMessage[]> {
   const result: OpenAiMessage[] = []
   if (system !== undefined && system.length > 0) {
     result.push({ role: 'system', content: system })
@@ -105,7 +165,7 @@ function serializeMessages(system: string | undefined, messages: readonly Reques
     if (msg.role === 'user') {
       const projected = typeof msg.content === 'string'
         ? msg.content
-        : textFromBlocks(msg.content)
+        : await serializeUserContent(msg.content, attachments, signal)
       result.push({ role: 'user', content: projected })
       continue
     }
@@ -192,7 +252,10 @@ function mapFinishReason(raw: unknown): FinishReason {
  * Reads credentials strictly from server-side environment variables.
  */
 export class CloudflareWorkersAiAdapter extends LlmAdapter {
-  constructor(private readonly getOptions: () => CloudflareResolvedOptions) {
+  constructor(
+    private readonly getOptions: () => CloudflareResolvedOptions,
+    private readonly resolveAttachments?: () => CloudflareAttachmentReader | undefined,
+  ) {
     super()
   }
 
@@ -250,9 +313,10 @@ export class CloudflareWorkersAiAdapter extends LlmAdapter {
           : ''
 
     const systemWithEffort = options.system ? `${options.system}${effortInstruction}` : (effortInstruction.trim() || undefined)
+    const attachments = this.resolveAttachments?.()
     const body: Record<string, unknown> = {
       model: options.model || cfg.defaultModel,
-      messages: serializeMessages(systemWithEffort, options.messages),
+      messages: await serializeMessages(systemWithEffort, options.messages, attachments, options.signal),
       stream: true,
       max_tokens: effortMaxTokens,
     }

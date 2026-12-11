@@ -8,6 +8,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-llm'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import z from '@deepseek-ai/schemastery'
@@ -93,7 +94,7 @@ export function apply(ctx: Context, config: Config): void {
       CLOUDFLARE_BASE_URL: snap.get('CLOUDFLARE_BASE_URL')?.value ?? process.env['CLOUDFLARE_BASE_URL'],
       CLOUDFLARE_TIMEOUT_MS: snap.get('CLOUDFLARE_TIMEOUT_MS')?.value ?? process.env['CLOUDFLARE_TIMEOUT_MS'],
     })
-  })
+  }, () => ctx.get('attachments'))
   ctx.llm.registerAdapter([CLOUDFLARE_PROVIDER_ID], adapter)
   ctx.llm.registerConfigurableProviders([
     {

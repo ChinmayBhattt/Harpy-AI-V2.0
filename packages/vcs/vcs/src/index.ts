@@ -9,6 +9,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { registerDesktopDownloadRoutes } from './desktop-download.ts'
 import { registerDocGen } from './doc-gen.ts'
+import { registerDocRead } from './doc-read.ts'
 import { registerEffortRoutes } from './effort-routes.ts'
 import { registerImageGen } from './image-gen.ts'
 import { registerProjectsAndLibraryRoutes } from './projects-library.ts'
@@ -78,4 +79,5 @@ export function apply(ctx: Context, config: VcsConfig = {}): void {
   registerVcsTools(ctx, store)
   registerImageGen(ctx)
   registerDocGen(ctx)
+  registerDocRead(ctx)
 }
