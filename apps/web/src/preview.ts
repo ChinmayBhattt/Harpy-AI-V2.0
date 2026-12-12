@@ -10,5 +10,8 @@ import {
 } from '@deepseek-ai/dsh-experimental-webworker-runtime/client'
 
 const image = `preview/${IMAGE_FILE_NAME}`
-const source = await chooseWorkerHostSource({ image })
-await connectWorkerHost(new DshWorker({ name: 'dsh-host' }), { image, overlays: source.overlays })
+const hasExplicitFixture = typeof location !== 'undefined' && new URLSearchParams(location.search).has('fixture')
+const overlays = hasExplicitFixture
+  ? (await chooseWorkerHostSource({ image })).overlays
+  : []
+await connectWorkerHost(new DshWorker({ name: 'dsh-host' }), { image, overlays })
