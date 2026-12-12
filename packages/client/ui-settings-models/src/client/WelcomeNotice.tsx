@@ -46,10 +46,20 @@ export function WelcomeNotice(props: WelcomeNoticeProps): ReactNode {
   }, [controller, state.status])
 
   useEffect(() => {
-    if (state.acknowledged) finish()
-  }, [finish, state.acknowledged])
+    if (state.acknowledged) {
+      finish()
+      return
+    }
+    if (typeof window !== 'undefined' && window.location.hostname !== '127.0.0.1' && window.location.hostname !== 'localhost') {
+      void controller.acknowledge()
+      finish()
+    }
+  }, [controller, finish, state.acknowledged])
 
   if (state.status === 'idle' || state.status === 'loading' || state.acknowledged) return null
+  if (typeof window !== 'undefined' && window.location.hostname !== '127.0.0.1' && window.location.hostname !== 'localhost') {
+    return null
+  }
 
   const acknowledge = async (): Promise<void> => {
     if (await controller.acknowledge()) finish()

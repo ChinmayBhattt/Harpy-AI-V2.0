@@ -42,6 +42,9 @@ export async function defaultWorkspaceDirectory(
   const platform = internals.platform ?? process.platform
   const paths = platform === 'win32' ? win32 : posix
   signal.throwIfAborted()
+  if (documentsDirectory === undefined && process.env.DSH_HOME?.startsWith('/dsh')) {
+    return '/dsh/workspace'
+  }
   let directory = documentsDirectory
   if (directory === undefined) {
     const run = internals.run ?? runNativeCommand
