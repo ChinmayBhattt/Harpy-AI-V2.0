@@ -13,6 +13,15 @@
 // Straight to the assembly, not through the package barrel: the barrel also
 // publishes the pack-time transform, whose acorn dependency would then be bundled
 // into this worker — which never parses JavaScript.
+const disposeSym = Symbol.for('Symbol.dispose')
+const asyncDisposeSym = Symbol.for('Symbol.asyncDispose')
+if (!('dispose' in Symbol)) {
+  Object.defineProperty(Symbol, 'dispose', { value: disposeSym })
+}
+if (!('asyncDispose' in Symbol)) {
+  Object.defineProperty(Symbol, 'asyncDispose', { value: asyncDisposeSym })
+}
+
 import { createWorkerHost } from './worker-host.ts'
 import './node/builtin_modules/implemented/buffer.ts'
 import { alsCausality, runAtAsyncContextRoot } from './node/builtin_modules/implemented/async_hooks.ts'

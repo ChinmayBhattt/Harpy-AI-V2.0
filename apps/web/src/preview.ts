@@ -4,6 +4,15 @@
  * chooser; the unchanged Host connector then owns the Worker handshake.
  * Everything after those calls is the served startup chain verbatim.
  */
+const disposeSym = Symbol.for('Symbol.dispose')
+const asyncDisposeSym = Symbol.for('Symbol.asyncDispose')
+if (!('dispose' in Symbol)) {
+  Object.defineProperty(Symbol, 'dispose', { value: disposeSym })
+}
+if (!('asyncDispose' in Symbol)) {
+  Object.defineProperty(Symbol, 'asyncDispose', { value: asyncDisposeSym })
+}
+
 import DshWorker from '@deepseek-ai/dsh-experimental-webworker-runtime/worker?worker'
 import {
   chooseWorkerHostSource, connectWorkerHost, IMAGE_FILE_NAME,
