@@ -112,6 +112,13 @@ function holdWorkerHostBoot(): void {
 export async function chooseWorkerHostSource(
   options: WorkerHostSourceOptions = {},
 ): Promise<WorkerHostSource> {
+  // On deployed web (e.g. Vercel `/`), boot straight into the clean Harpy AI workspace
+  // without showing the "Choose Preview data" dialog; keep the chooser for `/preview.html` or `?chooser=1`.
+  const wantsChooser = typeof window !== 'undefined'
+    && (window.location.pathname.endsWith('/preview.html') || window.location.search.includes('chooser=1'))
+  if (!wantsChooser) {
+    return { overlays: [] }
+  }
   holdWorkerHostBoot()
   const image = new URL(options.image ?? IMAGE_FILE_NAME, document.baseURI)
   const manifest = new URL(options.fixtureManifest ?? PREVIEW_FIXTURE_MANIFEST_FILE, image)

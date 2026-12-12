@@ -51,7 +51,7 @@ const PREVIEW_MOCK_ROW = {
  * and the first-run credential prompt stays closed while Models settings remain available.
  */
 const PREVIEW_ENTRY_CONFIG: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
-  'agent-default-model': { provider: 'mock', model: 'mock' },
+  'agent-default-model': { provider: 'cloudflare', model: '@cf/google/gemma-4-26b-a4b-it' },
   'ui-settings-models': { credentialOnboarding: false },
 }
 

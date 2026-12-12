@@ -4,7 +4,7 @@
   "outputDirectory": "apps/web/dist",
   "rewrites": [
     {
-      "source": "/((?!assets/|preview/|favicon|icon-|apple-touch-icon|manifest\\.webmanifest).*)",
+      "source": "/((?!api/|assets/|preview/|favicon|icon-|apple-touch-icon|manifest\\.webmanifest).*)",
       "destination": "/index.html"
     }
   ]

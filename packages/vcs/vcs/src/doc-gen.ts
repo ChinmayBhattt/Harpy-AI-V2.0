@@ -741,6 +741,125 @@ export interface CanvasEdge {
   label?: string | undefined
 }
 
+function layoutCanvasNodes(nodes: CanvasNode[], edges: CanvasEdge[]): Array<CanvasNode & { x: number; y: number; w: number; h: number; color: string }> {
+  const NODE_H = 76
+  const GAP_X = 48
+  const GAP_Y = 54
+
+  const sized = nodes.map((node) => {
+    const labelLen = node.label.length
+    const subLen = node.sublabel?.length ?? 0
+    const w = Math.max(190, Math.min(280, Math.max(labelLen * 8.2, subLen * 6.8) + 44))
+    return {
+      ...node,
+      w: Math.round(w),
+      h: NODE_H,
+      color: node.color ?? '#d4a574',
+    }
+  })
+
+  const hasExplicitCoords = sized.every(n => typeof n.x === 'number' && typeof n.y === 'number')
+  let positioned = sized.map((n, idx) => {
+    const cols = Math.max(1, Math.ceil(Math.sqrt(Math.max(sized.length, 1))))
+    return {
+      ...n,
+      x: n.x ?? 80 + (idx % cols) * 280,
+      y: n.y ?? 80 + Math.floor(idx / cols) * 150,
+    }
+  })
+
+  // If explicit coordinates overlap (common when LLMs place nodes too close), resolve collisions cleanly
+  if (hasExplicitCoords) {
+    let anyOverlap = false
+    for (let i = 0; i < positioned.length && !anyOverlap; i++) {
+      for (let j = i + 1; j < positioned.length; j++) {
+        const a = positioned[i]!
+        const b = positioned[j]!
+        if (Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 24 && Math.abs(a.y - b.y) < NODE_H + 20) {
+          anyOverlap = true
+          break
+        }
+      }
+    }
+
+    if (anyOverlap) {
+      // Group into horizontal rows by approximate Y coordinate (within 60px) and re-space each row
+      const sorted = [...positioned].sort((a, b) => a.y - b.y || a.x - b.x)
+      const rows: typeof positioned[] = []
+      for (const node of sorted) {
+        const lastRow = rows[rows.length - 1]
+        if (lastRow && Math.abs(node.y - lastRow[0]!.y) < 60) {
+          lastRow.push(node)
+        } else {
+          rows.push([node])
+        }
+      }
+      // If all nodes fell into 1 row or still collide, compute a clean layered layout from edges
+      if (rows.length === 1 && positioned.length > 3 && edges.length > 0) {
+        const byId = new Map(positioned.map(n => [n.id, n]))
+        const inDegree = new Map<string, number>(positioned.map(n => [n.id, 0]))
+        const adj = new Map<string, string[]>(positioned.map(n => [n.id, []]))
+        for (const e of edges) {
+          if (byId.has(e.from) && byId.has(e.to)) {
+            adj.get(e.from)!.push(e.to)
+            inDegree.set(e.to, (inDegree.get(e.to) ?? 0) + 1)
+          }
+        }
+        const level = new Map<string, number>()
+        const queue = positioned.filter(n => (inDegree.get(n.id) ?? 0) === 0).map(n => n.id)
+        if (queue.length === 0 && positioned[0]) queue.push(positioned[0].id)
+        for (const id of queue) level.set(id, 0)
+        let qi = 0
+        while (qi < queue.length) {
+          const cur = queue[qi++]!
+          const curLvl = level.get(cur) ?? 0
+          for (const next of adj.get(cur) ?? []) {
+            if (!level.has(next)) {
+              level.set(next, curLvl + 1)
+              queue.push(next)
+            }
+          }
+        }
+        for (const n of positioned) {
+          if (!level.has(n.id)) level.set(n.id, 0)
+        }
+        const byLvl = new Map<number, typeof positioned>()
+        for (const n of positioned) {
+          const l = level.get(n.id) ?? 0
+          const list = byLvl.get(l) ?? []
+          list.push(n)
+          byLvl.set(l, list)
+        }
+        rows.length = 0
+        for (const l of [...byLvl.keys()].sort((a, b) => a - b)) {
+          rows.push(byLvl.get(l)!)
+        }
+      }
+
+      const maxRowWidth = Math.max(
+        ...rows.map(r => r.reduce((acc, n) => acc + n.w, 0) + Math.max(0, r.length - 1) * GAP_X),
+      )
+      const relayout = new Map<string, { x: number; y: number }>()
+      rows.forEach((row, rIdx) => {
+        row.sort((a, b) => a.x - b.x)
+        const rowWidth = row.reduce((acc, n) => acc + n.w, 0) + Math.max(0, row.length - 1) * GAP_X
+        let curX = 60 + Math.round((maxRowWidth - rowWidth) / 2)
+        const curY = 60 + rIdx * (NODE_H + GAP_Y)
+        for (const n of row) {
+          relayout.set(n.id, { x: curX, y: curY })
+          curX += n.w + GAP_X
+        }
+      })
+      positioned = positioned.map((n) => {
+        const next = relayout.get(n.id)
+        return next ? { ...n, x: next.x, y: next.y } : n
+      })
+    }
+  }
+
+  return positioned
+}
+
 function generateCanvasHtml(options: {
   title: string
   subtitle?: string | undefined
@@ -762,49 +881,80 @@ function generateCanvasHtml(options: {
   } else {
     const nodes = options.nodes ?? []
     const edges = options.edges ?? []
-    const cols = Math.max(1, Math.ceil(Math.sqrt(Math.max(nodes.length, 1))))
-    const positioned = nodes.map((node, idx) => ({
-      ...node,
-      x: node.x ?? 120 + (idx % cols) * 260,
-      y: node.y ?? 120 + Math.floor(idx / cols) * 160,
-      color: node.color ?? '#d4a574',
-    }))
+    const positioned = layoutCanvasNodes(nodes, edges)
     const byId = new Map(positioned.map(n => [n.id, n]))
+
+    const minX = positioned.length > 0 ? Math.min(...positioned.map(n => n.x)) : 0
+    const minY = positioned.length > 0 ? Math.min(...positioned.map(n => n.y)) : 0
+    const maxX = positioned.length > 0 ? Math.max(...positioned.map(n => n.x + n.w)) : options.width
+    const maxY = positioned.length > 0 ? Math.max(...positioned.map(n => n.y + n.h)) : options.height
+    const pad = 64
+    const vbX = minX - pad
+    const vbY = minY - pad
+    const vbW = Math.max(400, (maxX - minX) + pad * 2)
+    const vbH = Math.max(300, (maxY - minY) + pad * 2)
 
     const edgeSvg = edges.map((edge) => {
       const a = byId.get(edge.from)
       const b = byId.get(edge.to)
       if (!a || !b) return ''
-      const x1 = a.x + 95
-      const y1 = a.y + 36
-      const x2 = b.x + 95
-      const y2 = b.y + 36
+      const acx = a.x + a.w / 2
+      const acy = a.y + a.h / 2
+      const bcx = b.x + b.w / 2
+      const bcy = b.y + b.h / 2
+      const vertical = Math.abs(bcy - acy) >= Math.abs(bcx - acx) * 0.55
+
+      let x1 = acx
+      let y1 = acy
+      let x2 = bcx
+      let y2 = bcy
+      let pathD = ''
+
+      if (vertical) {
+        const down = bcy >= acy
+        y1 = down ? a.y + a.h : a.y
+        y2 = down ? b.y : b.y + b.h
+        const dy = Math.max(36, Math.abs(y2 - y1) * 0.45)
+        const c1y = down ? y1 + dy : y1 - dy
+        const c2y = down ? y2 - dy : y2 + dy
+        pathD = `M ${x1} ${y1} C ${x1} ${c1y}, ${x2} ${c2y}, ${x2} ${y2}`
+      } else {
+        const right = bcx >= acx
+        x1 = right ? a.x + a.w : a.x
+        x2 = right ? b.x : b.x + b.w
+        const dx = Math.max(36, Math.abs(x2 - x1) * 0.45)
+        const c1x = right ? x1 + dx : x1 - dx
+        const c2x = right ? x2 - dx : x2 + dx
+        pathD = `M ${x1} ${y1} C ${c1x} ${y1}, ${c2x} ${y2}, ${x2} ${y2}`
+      }
+
       const mx = (x1 + x2) / 2
       const my = (y1 + y2) / 2
+      const labelW = edge.label ? Math.max(64, edge.label.length * 7 + 20) : 0
       const label = edge.label
-        ? `<rect x="${mx - 42}" y="${my - 11}" width="84" height="22" rx="6" fill="#1e293b" stroke="#334155"/><text x="${mx}" y="${my + 4}" text-anchor="middle" fill="#cbd5e1" font-size="11" font-family="system-ui, sans-serif">${escapeXml(edge.label)}</text>`
+        ? `<rect x="${mx - labelW / 2}" y="${my - 11}" width="${labelW}" height="22" rx="6" fill="#18181b" stroke="#3f3f46"/><text x="${mx}" y="${my + 4}" text-anchor="middle" fill="#e4e4e7" font-size="11" font-family="system-ui, sans-serif">${escapeXml(edge.label)}</text>`
         : ''
-      return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>${label}`
+      return `<path d="${pathD}" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>${label}`
     }).join('')
 
     const nodeSvg = positioned.map((node) => {
+      const cx = node.x + node.w / 2
       const sub = node.sublabel
-        ? `<text x="${node.x + 95}" y="${node.y + 50}" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="system-ui, sans-serif">${escapeXml(node.sublabel.slice(0, 32))}</text>`
+        ? `<text x="${cx}" y="${node.y + 52}" text-anchor="middle" fill="#94a3b8" font-size="11.5" font-family="system-ui, sans-serif">${escapeXml(node.sublabel.slice(0, 38))}</text>`
         : ''
       return `<g>
-        <rect x="${node.x}" y="${node.y}" width="190" height="72" rx="12" fill="#18181b" stroke="${escapeXml(node.color)}" stroke-width="2"/>
-        <text x="${node.x + 95}" y="${node.y + (node.sublabel ? 31 : 40)}" text-anchor="middle" fill="#f8fafc" font-size="14" font-weight="600" font-family="system-ui, sans-serif">${escapeXml(node.label.slice(0, 26))}</text>
+        <rect x="${node.x}" y="${node.y}" width="${node.w}" height="${node.h}" rx="12" fill="#14161d" stroke="${escapeXml(node.color)}" stroke-width="2"/>
+        <text x="${cx}" y="${node.y + (node.sublabel ? 32 : 43)}" text-anchor="middle" fill="#f8fafc" font-size="14" font-weight="600" font-family="system-ui, sans-serif">${escapeXml(node.label.slice(0, 34))}</text>
         ${sub}
       </g>`
     }).join('')
 
-    innerContent = `<svg xmlns="http://www.w3.org/2000/svg" width="${options.width}" height="${options.height}" viewBox="0 0 ${options.width} ${options.height}">
+    innerContent = `<svg id="canvasSvg" xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="${vbX} ${vbY} ${vbW} ${vbH}" preserveAspectRatio="xMidYMid meet">
       <defs>
         <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
           <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
         </marker>
       </defs>
-      <rect width="100%" height="100%" fill="#0b0f17"/>
       ${edgeSvg}
       ${nodeSvg}
     </svg>`
@@ -818,15 +968,24 @@ function generateCanvasHtml(options: {
   <title>${safeTitle}</title>
   <style>
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #09090b; color: #f4f4f5; display: flex; flex-direction: column; min-height: 100vh; }
-    header { display: flex; align-items: center; justify-content: space-between; padding: 12px 20px; border-bottom: 1px solid #27272a; background: #111113; }
-    h1 { margin: 0; font-size: 15px; font-weight: 600; }
+    html, body { height: 100%; margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #09090b; color: #f4f4f5; overflow: hidden; }
+    body { display: flex; flex-direction: column; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px; border-bottom: 1px solid #27272a; background: #111113; flex-shrink: 0; }
+    h1 { margin: 0; font-size: 14px; font-weight: 600; }
     .sub { font-size: 12px; color: #a1a1aa; margin-top: 2px; }
-    .controls { display: flex; gap: 8px; }
-    button { background: #18181b; color: #e4e4e7; border: 1px solid #3f3f46; border-radius: 8px; padding: 6px 12px; font-size: 12px; cursor: pointer; }
+    .controls { display: flex; gap: 6px; flex-shrink: 0; }
+    button { background: #18181b; color: #e4e4e7; border: 1px solid #3f3f46; border-radius: 7px; padding: 5px 10px; font-size: 12px; cursor: pointer; }
     button:hover { background: #27272a; }
-    main { flex: 1; overflow: auto; display: flex; align-items: center; justify-content: center; padding: 24px; background-image: radial-gradient(#27272a 1px, transparent 1px); background-size: 20px 20px; }
-    #stage { transform-origin: center center; transition: transform 0.12s ease; border-radius: 12px; overflow: hidden; box-shadow: 0 20px 50px rgba(0,0,0,0.45); }
+    main {
+      flex: 1; position: relative; overflow: hidden; cursor: grab;
+      background-color: #0b0f17;
+      background-image: radial-gradient(rgba(255,255,255,0.08) 1px, transparent 1px);
+      background-size: 22px 22px;
+      display: flex; align-items: center; justify-content: center;
+    }
+    main:active { cursor: grabbing; }
+    #stage { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; transform-origin: center center; transition: transform 0.08s ease-out; }
+    #stage > svg { width: 100%; height: 100%; display: block; }
   </style>
 </head>
 <body>
@@ -836,19 +995,42 @@ function generateCanvasHtml(options: {
       ${safeSubtitle ? `<div class="sub">${safeSubtitle}</div>` : ''}
     </div>
     <div class="controls">
-      <button onclick="zoomBy(1.15)">Zoom +</button>
-      <button onclick="zoomBy(0.87)">Zoom -</button>
-      <button onclick="resetZoom()">Reset</button>
+      <button onclick="zoomBy(1.18)">Zoom +</button>
+      <button onclick="zoomBy(0.85)">Zoom -</button>
+      <button onclick="resetView()">Fit View</button>
     </div>
   </header>
-  <main>
+  <main id="viewport">
     <div id="stage">${innerContent}</div>
   </main>
   <script>
-    let scale = 1;
+    let scale = 1, panX = 0, panY = 0, dragging = false, startX = 0, startY = 0;
+    const viewport = document.getElementById('viewport');
     const stage = document.getElementById('stage');
-    function zoomBy(factor) { scale = Math.min(3, Math.max(0.35, scale * factor)); stage.style.transform = 'scale(' + scale + ')'; }
-    function resetZoom() { scale = 1; stage.style.transform = 'scale(1)'; }
+    function applyTransform() {
+      stage.style.transform = 'translate(' + panX + 'px, ' + panY + 'px) scale(' + scale + ')';
+    }
+    function zoomBy(factor) {
+      scale = Math.min(4, Math.max(0.35, scale * factor));
+      applyTransform();
+    }
+    function resetView() {
+      scale = 1; panX = 0; panY = 0;
+      applyTransform();
+    }
+    viewport.addEventListener('wheel', function(e) {
+      e.preventDefault();
+      zoomBy(e.deltaY < 0 ? 1.09 : 0.92);
+    }, { passive: false });
+    viewport.addEventListener('mousedown', function(e) {
+      dragging = true; startX = e.clientX - panX; startY = e.clientY - panY;
+    });
+    window.addEventListener('mousemove', function(e) {
+      if (!dragging) return;
+      panX = e.clientX - startX; panY = e.clientY - startY;
+      applyTransform();
+    });
+    window.addEventListener('mouseup', function() { dragging = false; });
   </script>
 </body>
 </html>

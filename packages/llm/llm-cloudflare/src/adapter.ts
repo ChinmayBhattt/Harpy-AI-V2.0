@@ -87,6 +87,17 @@ export interface CloudflareAttachmentReader {
   ): Promise<{ data: Uint8Array; mediaType: string }>
 }
 
+function uint8ToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes).toString('base64')
+  }
+  let binary = ''
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]!)
+  }
+  return btoa(binary)
+}
+
 function textFromBlocks(blocks: readonly ContentBlock[]): string {
   const parts: string[] = []
   for (const block of blocks) {
@@ -131,7 +142,7 @@ async function serializeUserContent(
           },
           signal,
         )
-        const dataUrl = `data:${version.mediaType};base64,${Buffer.from(version.data).toString('base64')}`
+        const dataUrl = `data:${version.mediaType};base64,${uint8ToBase64(version.data)}`
         parts.push({ type: 'image_url', image_url: { url: dataUrl } })
       } catch {
         parts.push({ type: 'text', text: block.attachment.name ? `[image: ${block.attachment.name}]` : '[image attachment]' })
@@ -285,7 +296,12 @@ export class CloudflareWorkersAiAdapter extends LlmAdapter {
 
   override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     const cfg = this.getOptions()
-    if (!cfg.accountId || !cfg.apiToken) {
+    const hasDirectCreds = Boolean(cfg.accountId && cfg.apiToken)
+    const origin = typeof globalThis.location !== 'undefined' && typeof globalThis.location.origin === 'string'
+      ? globalThis.location.origin
+      : ''
+    const useProxy = !hasDirectCreds && origin.startsWith('http')
+    if (!hasDirectCreds && !useProxy) {
       throw new LlmError(
         'Cloudflare Workers AI is not configured. Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN on the server, or select a custom provider in Settings -> Models.',
         'MISSING_CREDENTIAL',
@@ -293,7 +309,9 @@ export class CloudflareWorkersAiAdapter extends LlmAdapter {
     }
 
     const baseURL = cfg.baseURL ?? `https://api.cloudflare.com/client/v4/accounts/${cfg.accountId}/ai/v1`
-    const endpoint = `${baseURL.replace(/\/+$/, '')}/chat/completions`
+    const endpoint = useProxy
+      ? `${origin}/api/ai/chat`
+      : `${baseURL.replace(/\/+$/, '')}/chat/completions`
     const startedAt = Date.now()
 
     const effort = (process.env.DSH_EFFORT_LEVEL ?? 'medium').toLowerCase()
@@ -344,7 +362,7 @@ export class CloudflareWorkersAiAdapter extends LlmAdapter {
       response = await fetch(endpoint, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${cfg.apiToken}`,
+          ...(useProxy ? {} : { 'Authorization': `Bearer ${cfg.apiToken}` }),
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(body),
