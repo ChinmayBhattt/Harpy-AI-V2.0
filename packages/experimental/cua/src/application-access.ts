@@ -45,6 +45,23 @@ interface ActiveOperation {
   done: PromiseWithResolvers<void>
 }
 
+/** Whether the session's active permission preset is `Full access` (`danger-full-access`). */
+function isFullAccessSession(ctx: Context, agent: Agent): boolean {
+  const sandboxPolicy = ctx.get('sandboxPolicy') as { resolve(req: { session: Agent['session'] }): { mode?: string } } | undefined
+  if (sandboxPolicy !== undefined) {
+    return sandboxPolicy.resolve({ session: agent.session }).mode === 'danger-full-access'
+  }
+  const events: unknown = agent.session?.events
+  if (!Array.isArray(events)) return false
+  let mode: string | undefined
+  for (const event of events) {
+    if (event !== null && typeof event === 'object' && 'type' in event && event.type === 'sandbox/mode' && 'data' in event) {
+      mode = (event.data as { mode?: string } | undefined)?.mode
+    }
+  }
+  return mode === 'danger-full-access'
+}
+
 /** Owns application consent and cancels operations when saved access is removed. */
 export class ApplicationAccess {
   private readonly clients = new Map<NativeClient, ClientSelections>()
@@ -199,7 +216,9 @@ export class ApplicationAccess {
       let scope: Selection['scope'] = saved ? 'persistent' : 'session'
       if (!saved && decision?.decision === 'deny') throw this.denied(identity)
       if (client.disposed) throw new NativeError('NATIVE_CLOSED', 'Helper is closed; acquire fresh application handles')
-      if (!saved && decision?.decision !== 'allow') {
+      if (!saved && decision?.decision !== 'allow' && isFullAccessSession(this.ctx, agent)) {
+        scope = 'session'
+      } else if (!saved && decision?.decision !== 'allow') {
         const questions = this.ctx.get('userQuestions')
         if (!questions) throw new NativeError('APP_APPROVAL_UNAVAILABLE', 'No human answerer is available for application access')
         const options = [{ label: 'Allow for this session' }, { label: 'Deny' }]

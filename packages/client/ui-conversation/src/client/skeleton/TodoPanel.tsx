@@ -7,7 +7,7 @@ import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots
 // free of host value imports, so no host Context merge enters this program.
 import type { TodoItem } from '@deepseek-ai/dsh-tool-todo/client'
 import {
-  IconChecklistOutlineRegular, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular, StateDot,
+  IconChecklistOutlineRegular, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular,
   type StateDotState,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { NS } from '../locales.ts'
@@ -62,6 +62,32 @@ function progressLabel(todos: readonly TodoItem[], t: TodoPanelProps['t']): stri
   ].join('\u2002·\u2002')
 }
 
+function TodoCheckbox({ status, t }: { status: TodoItem['status']; t: TodoPanelProps['t'] }) {
+  const state = statusDotState(status)
+  return (
+    <span
+      className={css.checkbox}
+      role="img"
+      aria-label={statusLabel(status, t)}
+      data-state={state}
+    >
+      {status === 'completed' && (
+        <svg viewBox="0 0 12 12" className={css.checkIcon} aria-hidden="true">
+          <path
+            d="M2.5 6.2L4.9 8.6L9.5 3.6"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
+      {status === 'in_progress' && <span className={css.activeDot} aria-hidden="true" />}
+    </span>
+  )
+}
+
 export function TodoPanel({ todos, t }: TodoPanelProps) {
   const [collapsed, setCollapsed] = useState(true)
   if (todos.length === 0) return null
@@ -86,8 +112,8 @@ export function TodoPanel({ todos, t }: TodoPanelProps) {
           <ul className={css.list}>
             {todos.map(item => (
               <li key={item.content} className={css.item} data-status={item.status}>
-                <span className={css.glyph} role="img" aria-label={statusLabel(item.status, t)}>
-                  <StateDot state={statusDotState(item.status)} />
+                <span className={css.glyph}>
+                  <TodoCheckbox status={item.status} t={t} />
                 </span>
                 <span className={css.content}>{item.content}</span>
               </li>

@@ -107,6 +107,126 @@ describe('llm-cloudflare', () => {
       expect((err as LlmError).code).toBe('QUOTA')
       expect((err as LlmError).message).toContain('temporarily unavailable')
     }
+
+    fetchSpy.mockResolvedValueOnce(new Response('Too many requests', {
+      status: 429,
+      headers: { 'retry-after': '3' },
+    }))
+    try {
+      await collect(adapter.stream(req))
+      expect.unreachable()
+    } catch (err) {
+      expect(err).toBeInstanceOf(LlmError)
+      expect((err as LlmError).code).toBe('RATE_LIMIT')
+      expect((err as LlmError).failure.providerRetryAfterMs).toBe(3000)
+    }
+    fetchSpy.mockRestore()
+  })
+
+  it('skips malformed SSE frames and normalizes tool-call finish reason', async () => {
+    const encoder = new TextEncoder()
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {not-valid-json}\n\n'))
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({
+          choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_1', function: { name: 'ls', arguments: '{}' } }] } }],
+        })}\n\n`))
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'))
+        controller.close()
+      },
+    })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
+    )
+    const adapter = new CloudflareWorkersAiAdapter(() => ({
+      accountId: 'acc',
+      apiToken: 'tok',
+      defaultModel: DEFAULT_CLOUDFLARE_MODEL,
+      timeoutMs: 5000,
+    }))
+    const chunks = await collect(adapter.stream({
+      provider: CLOUDFLARE_PROVIDER_ID,
+      model: DEFAULT_CLOUDFLARE_MODEL,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'list files' }] }],
+    }))
+    expect(chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'tool-calls' } })
+    fetchSpy.mockRestore()
+  })
+
+  it('throws EMPTY_RESPONSE when a stream finishes with no visible output', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sseResponse([
+      { choices: [{ delta: {}, finish_reason: 'stop' }] },
+    ]))
+    const adapter = new CloudflareWorkersAiAdapter(() => ({
+      accountId: 'acc',
+      apiToken: 'tok',
+      defaultModel: DEFAULT_CLOUDFLARE_MODEL,
+      timeoutMs: 5000,
+    }))
+    await expect(collect(adapter.stream({
+      provider: CLOUDFLARE_PROVIDER_ID,
+      model: DEFAULT_CLOUDFLARE_MODEL,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+    }))).rejects.toMatchObject({ code: 'EMPTY_RESPONSE' })
+    fetchSpy.mockRestore()
+  })
+
+  it('throws EMPTY_RESPONSE when a stream finishes with only reasoning and no visible output', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sseResponse([
+      { choices: [{ delta: { reasoning: 'Still thinking about the next step...' }, finish_reason: 'stop' }] },
+    ]))
+    const adapter = new CloudflareWorkersAiAdapter(() => ({
+      accountId: 'acc',
+      apiToken: 'tok',
+      defaultModel: DEFAULT_CLOUDFLARE_MODEL,
+      timeoutMs: 5000,
+    }))
+    await expect(collect(adapter.stream({
+      provider: CLOUDFLARE_PROVIDER_ID,
+      model: DEFAULT_CLOUDFLARE_MODEL,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'continue' }] }],
+    }))).rejects.toMatchObject({ code: 'EMPTY_RESPONSE' })
+    fetchSpy.mockRestore()
+  })
+
+  it('throws INVALID_TOOL_ARGUMENTS when Gemma leaks a raw <|tool_call> inside reasoning', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sseResponse([
+      { choices: [{ delta: { reasoning: '<|tool_call>call:bash{command:<|"|>ls<|"|>}<tool_call|>' }, finish_reason: 'stop' }] },
+    ]))
+    const adapter = new CloudflareWorkersAiAdapter(() => ({
+      accountId: 'acc',
+      apiToken: 'tok',
+      defaultModel: DEFAULT_CLOUDFLARE_MODEL,
+      timeoutMs: 5000,
+    }))
+    await expect(collect(adapter.stream({
+      provider: CLOUDFLARE_PROVIDER_ID,
+      model: DEFAULT_CLOUDFLARE_MODEL,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'list files' }] }],
+    }))).rejects.toMatchObject({ code: 'INVALID_TOOL_ARGUMENTS' })
+    fetchSpy.mockRestore()
+  })
+
+  it('classifies mid-stream read errors as retryable TRANSPORT', async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.error(new TypeError('network connection lost'))
+      },
+    })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
+    )
+    const adapter = new CloudflareWorkersAiAdapter(() => ({
+      accountId: 'acc',
+      apiToken: 'tok',
+      defaultModel: DEFAULT_CLOUDFLARE_MODEL,
+      timeoutMs: 5000,
+    }))
+    await expect(collect(adapter.stream({
+      provider: CLOUDFLARE_PROVIDER_ID,
+      model: DEFAULT_CLOUDFLARE_MODEL,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+    }))).rejects.toMatchObject({ code: 'TRANSPORT' })
     fetchSpy.mockRestore()
   })
 

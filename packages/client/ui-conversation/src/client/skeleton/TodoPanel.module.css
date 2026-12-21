@@ -116,6 +116,55 @@
   height: 16px;
 }
 
+.checkbox {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1.5px solid var(--dsw-alias-label-tertiary);
+  background: transparent;
+  color: var(--dsw-alias-label-on-primary, #ffffff);
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.checkbox[data-state='idle'] {
+  border-color: var(--dsw-alias-label-tertiary);
+  opacity: 0.75;
+}
+
+.checkbox[data-state='ongoing'] {
+  border-color: var(--dsw-alias-brand-primary, var(--dsw-alias-label-primary));
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-label-primary)) 14%, transparent);
+}
+
+.checkbox[data-state='done'] {
+  border-color: var(--dsw-alias-brand-primary, var(--dsw-alias-state-success, #22c55e));
+  background: var(--dsw-alias-brand-primary, var(--dsw-alias-state-success, #22c55e));
+}
+
+.checkIcon {
+  width: 10px;
+  height: 10px;
+}
+
+.activeDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--dsw-alias-brand-primary, var(--dsw-alias-label-primary));
+}
+
+.item[data-status='completed'] .content {
+  color: var(--dsw-alias-label-tertiary);
+  text-decoration: line-through;
+}
+
+.item[data-status='in_progress'] .content {
+  color: var(--dsw-alias-label-primary);
+}
+
 /* Figma strip is single-line; long items ellipsize with no inline expand. */
 .content {
   min-width: 0;

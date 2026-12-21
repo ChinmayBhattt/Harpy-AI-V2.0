@@ -87,17 +87,6 @@ export interface CloudflareAttachmentReader {
   ): Promise<{ data: Uint8Array; mediaType: string }>
 }
 
-function uint8ToBase64(bytes: Uint8Array): string {
-  if (typeof Buffer !== 'undefined') {
-    return Buffer.from(bytes).toString('base64')
-  }
-  let binary = ''
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]!)
-  }
-  return btoa(binary)
-}
-
 function textFromBlocks(blocks: readonly ContentBlock[]): string {
   const parts: string[] = []
   for (const block of blocks) {
@@ -142,7 +131,7 @@ async function serializeUserContent(
           },
           signal,
         )
-        const dataUrl = `data:${version.mediaType};base64,${uint8ToBase64(version.data)}`
+        const dataUrl = `data:${version.mediaType};base64,${Buffer.from(version.data).toString('base64')}`
         parts.push({ type: 'image_url', image_url: { url: dataUrl } })
       } catch {
         parts.push({ type: 'text', text: block.attachment.name ? `[image: ${block.attachment.name}]` : '[image attachment]' })
@@ -218,20 +207,42 @@ async function serializeMessages(
   return result
 }
 
-function isQuotaOrRateLimitMessage(text: string): boolean {
+function isQuotaExhaustedMessage(text: string): boolean {
   const lower = text.toLowerCase()
   return (
     lower.includes('quota')
-    || lower.includes('rate limit')
-    || lower.includes('rate_limit')
     || lower.includes('neurons')
     || lower.includes('free tier')
     || lower.includes('exceeded')
+    || lower.includes('billing')
+  )
+}
+
+function isRateLimitMessage(text: string): boolean {
+  const lower = text.toLowerCase()
+  return (
+    lower.includes('rate limit')
+    || lower.includes('rate_limit')
     || lower.includes('too many requests')
   )
 }
 
-function classifyHttpError(status: number, bodyText: string): LlmError {
+function parseRetryAfterMs(headers: Headers | undefined): number | undefined {
+  const raw = headers?.get('retry-after')?.trim()
+  if (!raw) return undefined
+  const seconds = Number(raw)
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return Math.ceil(seconds * 1000)
+  }
+  const timestamp = Date.parse(raw)
+  if (Number.isFinite(timestamp)) {
+    const delta = timestamp - Date.now()
+    if (delta > 0) return delta
+  }
+  return undefined
+}
+
+function classifyHttpError(status: number, bodyText: string, headers?: Headers): LlmError {
   if (status === 401 || status === 403) {
     return new LlmError(
       'Cloudflare Workers AI authentication failed. Check CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.',
@@ -239,11 +250,22 @@ function classifyHttpError(status: number, bodyText: string): LlmError {
       { status },
     )
   }
-  if (status === 429 || status === 402 || isQuotaOrRateLimitMessage(bodyText)) {
+  if (status === 402 || isQuotaExhaustedMessage(bodyText)) {
     return new LlmError(
       'The default AI service (Cloudflare Workers AI) is temporarily unavailable because the free quota or rate limit was reached. Wait a moment or configure your own custom API key in Settings -> Models.',
       'QUOTA',
       { status },
+    )
+  }
+  if (status === 429 || isRateLimitMessage(bodyText)) {
+    const retryAfterMs = parseRetryAfterMs(headers)
+    return new LlmError(
+      'Cloudflare Workers AI rate limit reached. Retrying automatically.',
+      'RATE_LIMIT',
+      {
+        status,
+        ...(retryAfterMs !== undefined ? { providerRetryAfterMs: retryAfterMs } : {}),
+      },
     )
   }
   if (status >= 500) {
@@ -296,12 +318,7 @@ export class CloudflareWorkersAiAdapter extends LlmAdapter {
 
   override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     const cfg = this.getOptions()
-    const hasDirectCreds = Boolean(cfg.accountId && cfg.apiToken)
-    const origin = typeof globalThis.location !== 'undefined' && typeof globalThis.location.origin === 'string'
-      ? globalThis.location.origin
-      : ''
-    const useProxy = !hasDirectCreds && origin.startsWith('http')
-    if (!hasDirectCreds && !useProxy) {
+    if (!cfg.accountId || !cfg.apiToken) {
       throw new LlmError(
         'Cloudflare Workers AI is not configured. Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN on the server, or select a custom provider in Settings -> Models.',
         'MISSING_CREDENTIAL',
@@ -309,9 +326,7 @@ export class CloudflareWorkersAiAdapter extends LlmAdapter {
     }
 
     const baseURL = cfg.baseURL ?? `https://api.cloudflare.com/client/v4/accounts/${cfg.accountId}/ai/v1`
-    const endpoint = useProxy
-      ? `${origin}/api/ai/chat`
-      : `${baseURL.replace(/\/+$/, '')}/chat/completions`
+    const endpoint = `${baseURL.replace(/\/+$/, '')}/chat/completions`
     const startedAt = Date.now()
 
     const effort = (process.env.DSH_EFFORT_LEVEL ?? 'medium').toLowerCase()
@@ -321,7 +336,7 @@ export class CloudflareWorkersAiAdapter extends LlmAdapter {
         ? 8192
         : effort === 'extra'
           ? 16384
-          : 4096
+          : 8192
     const effortInstruction = effort === 'low'
       ? '\n\n[Response Effort: Low — Keep your answer concise, direct, and focused on essentials.]'
       : effort === 'high'
@@ -362,7 +377,7 @@ export class CloudflareWorkersAiAdapter extends LlmAdapter {
       response = await fetch(endpoint, {
         method: 'POST',
         headers: {
-          ...(useProxy ? {} : { 'Authorization': `Bearer ${cfg.apiToken}` }),
+          'Authorization': `Bearer ${cfg.apiToken}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(body),
@@ -381,7 +396,7 @@ export class CloudflareWorkersAiAdapter extends LlmAdapter {
     if (!response.ok) {
       const errorBody = await response.text().catch(() => '')
       console.warn('[llm-cloudflare]', { model: body['model'], status: response.status, durationMs: Date.now() - startedAt })
-      throw classifyHttpError(response.status, errorBody)
+      throw classifyHttpError(response.status, errorBody, response.headers)
     }
 
     if (!response.body) {
@@ -397,73 +412,100 @@ export class CloudflareWorkersAiAdapter extends LlmAdapter {
     let finishReason: FinishReason = { kind: 'stop' }
     let usage: TokenUsage | undefined
 
-    for await (const chunk of parseSseJsonStream(response.body)) {
-      const choices = Array.isArray(chunk['choices']) ? chunk['choices'] as Record<string, unknown>[] : []
-      const first = choices[0]
-      if (first) {
-        const delta = (first['delta'] ?? {}) as Record<string, unknown>
+    try {
+      for await (const chunk of parseSseJsonStream(response.body, signal)) {
+        const choices = Array.isArray(chunk['choices']) ? chunk['choices'] as Record<string, unknown>[] : []
+        const first = choices[0]
+        if (first) {
+          const delta = (first['delta'] ?? {}) as Record<string, unknown>
 
-        const reasoningPiece = typeof delta['reasoning'] === 'string'
-          ? delta['reasoning']
-          : typeof delta['reasoning_content'] === 'string'
-            ? delta['reasoning_content']
-            : undefined
-        if (reasoningPiece && reasoningPiece.length > 0) {
-          if (reasoningBlockIndex === undefined) {
-            reasoningBlockIndex = nextBlockIndex++
-            yield { type: 'block-start', index: reasoningBlockIndex, blockType: 'reasoning' }
+          const reasoningPiece = typeof delta['reasoning'] === 'string'
+            ? delta['reasoning']
+            : typeof delta['reasoning_content'] === 'string'
+              ? delta['reasoning_content']
+              : undefined
+          if (reasoningPiece && reasoningPiece.length > 0) {
+            if (reasoningBlockIndex === undefined) {
+              reasoningBlockIndex = nextBlockIndex++
+              yield { type: 'block-start', index: reasoningBlockIndex, blockType: 'reasoning' }
+            }
+            reasoningBuffer += reasoningPiece
+            yield { type: 'reasoning-delta', index: reasoningBlockIndex, text: reasoningPiece }
           }
-          reasoningBuffer += reasoningPiece
-          yield { type: 'reasoning-delta', index: reasoningBlockIndex, text: reasoningPiece }
+
+          const contentPiece = typeof delta['content'] === 'string' ? delta['content'] : undefined
+          if (contentPiece && contentPiece.length > 0) {
+            if (textBlockIndex === undefined) {
+              textBlockIndex = nextBlockIndex++
+              yield { type: 'block-start', index: textBlockIndex, blockType: 'text' }
+            }
+            textBuffer += contentPiece
+            yield { type: 'text-delta', index: textBlockIndex, text: contentPiece }
+          }
+
+          const toolDeltas = Array.isArray(delta['tool_calls']) ? delta['tool_calls'] as OpenAiToolCallDelta[] : []
+          for (const tc of toolDeltas) {
+            const idx = tc.index ?? 0
+            let entry = toolBuffers.get(idx)
+            if (!entry) {
+              const blockIndex = nextBlockIndex++
+              const id = brandString<ToolCallId>(tc.id ?? `cf_call_${idx}`)
+              const name = tc.function?.name ?? ''
+              entry = { blockIndex, id, name, args: '' }
+              toolBuffers.set(idx, entry)
+              yield { type: 'block-start', index: blockIndex, blockType: 'tool-call' }
+            }
+            if (tc.function?.name) entry.name = tc.function.name
+            const argsDelta = tc.function?.arguments ?? ''
+            entry.args += argsDelta
+            yield {
+              type: 'tool-call-delta',
+              index: entry.blockIndex,
+              id: entry.id,
+              ...(tc.function?.name ? { name: tc.function.name } : {}),
+              argumentsDelta: argsDelta,
+            }
+          }
+
+          if (first['finish_reason'] !== undefined && first['finish_reason'] !== null) {
+            finishReason = mapFinishReason(first['finish_reason'])
+          }
         }
 
-        const contentPiece = typeof delta['content'] === 'string' ? delta['content'] : undefined
-        if (contentPiece && contentPiece.length > 0) {
-          if (textBlockIndex === undefined) {
-            textBlockIndex = nextBlockIndex++
-            yield { type: 'block-start', index: textBlockIndex, blockType: 'text' }
+        const rawUsage = chunk['usage'] as Record<string, unknown> | undefined
+        if (rawUsage && typeof rawUsage['prompt_tokens'] === 'number' && typeof rawUsage['completion_tokens'] === 'number') {
+          usage = {
+            inputTokens: rawUsage['prompt_tokens'],
+            outputTokens: rawUsage['completion_tokens'],
+            ...(typeof rawUsage['total_tokens'] === 'number' ? { totalTokens: rawUsage['total_tokens'] } : {}),
           }
-          textBuffer += contentPiece
-          yield { type: 'text-delta', index: textBlockIndex, text: contentPiece }
-        }
-
-        const toolDeltas = Array.isArray(delta['tool_calls']) ? delta['tool_calls'] as OpenAiToolCallDelta[] : []
-        for (const tc of toolDeltas) {
-          const idx = tc.index ?? 0
-          let entry = toolBuffers.get(idx)
-          if (!entry) {
-            const blockIndex = nextBlockIndex++
-            const id = brandString<ToolCallId>(tc.id ?? `cf_call_${idx}`)
-            const name = tc.function?.name ?? ''
-            entry = { blockIndex, id, name, args: '' }
-            toolBuffers.set(idx, entry)
-            yield { type: 'block-start', index: blockIndex, blockType: 'tool-call' }
-          }
-          if (tc.function?.name) entry.name = tc.function.name
-          const argsDelta = tc.function?.arguments ?? ''
-          entry.args += argsDelta
-          yield {
-            type: 'tool-call-delta',
-            index: entry.blockIndex,
-            id: entry.id,
-            ...(tc.function?.name ? { name: tc.function.name } : {}),
-            argumentsDelta: argsDelta,
-          }
-        }
-
-        if (first['finish_reason'] !== undefined && first['finish_reason'] !== null) {
-          finishReason = mapFinishReason(first['finish_reason'])
         }
       }
-
-      const rawUsage = chunk['usage'] as Record<string, unknown> | undefined
-      if (rawUsage && typeof rawUsage['prompt_tokens'] === 'number' && typeof rawUsage['completion_tokens'] === 'number') {
-        usage = {
-          inputTokens: rawUsage['prompt_tokens'],
-          outputTokens: rawUsage['completion_tokens'],
-          ...(typeof rawUsage['total_tokens'] === 'number' ? { totalTokens: rawUsage['total_tokens'] } : {}),
-        }
+    } catch (error) {
+      if (options.signal?.aborted) {
+        throw new LlmError('Cloudflare Workers AI request aborted.', 'ABORTED', { cause: error })
       }
+      if (timeoutSignal.aborted) {
+        throw new LlmError(`Cloudflare Workers AI stream timed out after ${cfg.timeoutMs}ms.`, 'TIMEOUT', { cause: error })
+      }
+      throw new LlmError('Cloudflare Workers AI stream interrupted.', 'TRANSPORT', { cause: error })
+    }
+
+    const leakedToolCall = (value: string): boolean =>
+      value.includes('<|tool_call>') || value.includes('<tool_call|>')
+
+    const hasVisibleOutput = textBuffer.trim().length > 0 || toolBuffers.size > 0
+    if (toolBuffers.size === 0 && (leakedToolCall(reasoningBuffer) || leakedToolCall(textBuffer))) {
+      throw new LlmError(
+        'Cloudflare Workers AI emitted a raw tool call instead of structured tool_calls. Retrying.',
+        'INVALID_TOOL_ARGUMENTS',
+      )
+    }
+    if (!hasVisibleOutput && finishReason.kind === 'stop') {
+      throw new LlmError('Cloudflare Workers AI returned no visible output.', 'EMPTY_RESPONSE')
+    }
+    if (toolBuffers.size > 0 && finishReason.kind === 'stop') {
+      finishReason = { kind: 'tool-calls' }
     }
 
     if (reasoningBlockIndex !== undefined) {
